@@ -21,17 +21,39 @@ const outfit = Outfit({
   display: 'swap',
 });
 
+const BASE = process.env.NEXT_PUBLIC_BASE_PATH || '';
+
 export const metadata: Metadata = {
   title: 'Pintó – Descubrí qué hacer hoy en Catamarca',
-  description: 'Encontrá promos, planes y experiencias reales cerca tuyo. Pintó es la app de activación local de San Fernando del Valle de Catamarca.',
+  description: 'Promos, planes con amigos, pedidos y chat con los negocios de tu ciudad. Pintó es la app de activación local de San Fernando del Valle de Catamarca.',
+  applicationName: 'Pintó',
+  // Archivo generado por scripts/manifest.mjs (ver ahí por qué no app/manifest.ts).
+  manifest: `${BASE}/manifest.webmanifest`,
+  // iPhone: sin esto, "Agregar a inicio" abre la app con la barra de Safari
+  // y con una captura de pantalla como ícono.
+  appleWebApp: { capable: true, title: 'Pintó', statusBarStyle: 'default' },
+  icons: {
+    icon: [{ url: `${BASE}/favicon.png`, sizes: '32x32', type: 'image/png' }],
+    apple: [{ url: `${BASE}/icons/apple-touch-icon.png`, sizes: '180x180' }],
+  },
+  formatDetection: { telephone: false },
+  openGraph: {
+    title: 'Pintó',
+    description: 'Qué hacer hoy cerca tuyo: promos, planes y negocios de tu ciudad.',
+    images: [{ url: `${BASE}/icons/icon-512.png`, width: 512, height: 512 }],
+    locale: 'es_AR',
+    type: 'website',
+  },
+  other: { 'mobile-web-app-capable': 'yes' },
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
+  // Sin bloquear el zoom: es una barrera de accesibilidad (WCAG 1.4.4). El
+  // auto-zoom de iOS al enfocar un input se evita con 16 px en globals.css.
   viewportFit: 'cover',
+  interactiveWidget: 'resizes-content',
   // La barra de estado de Android acompaña el tema en vez de quedar de un
   // color que no pega con ninguno de los dos.
   themeColor: [
@@ -42,7 +64,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es" className={`${inter.variable} ${outfit.variable}`}>
+    <html lang="es-AR" className={`${inter.variable} ${outfit.variable}`}>
       <body className="font-sans bg-canvas text-ink antialiased">
         {/*
           Antes de que React hidrate: si no, la app pinta en claro y recién
@@ -51,7 +73,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         */}
         <script dangerouslySetInnerHTML={{ __html: SCRIPT_ANTI_PARPADEO }} />
         <Providers>
-          <main className="min-h-screen pb-16">
+          <main className="min-h-[100dvh]">
             {children}
           </main>
           <BottomNav />

@@ -49,7 +49,10 @@ Cerrá sesión y volvé a entrar en la app. Te va a aparecer
 | Denuncias ya resueltas | 180 días | `cleanup_old_reports()` |
 | Contadores (miembros, planes creados) | En cada alta/baja | Trigger `update_plan_counters()` |
 | Límites de abuso | En cada inserción | Triggers de `018_limites_abuso.sql` |
-| Verificación de negocios | Al 5º canje de personas distintas | Trigger `on_checkin_verify_business` |
+| Verificado (negocios y personas) | Al confirmarse un pago de plan o de Plus | Triggers de `024` + webhook `mp-webhook` |
+| Ocultar negocios que no pagan | Al vencer prueba/período + 3 días de gracia | `businesses.listed_until` (sin cron) |
+| Avisar al negocio antes del corte | A 3 días, 1 día y el día del corte | Cron `resync-verifications` (cada 30 min) |
+| Vencer pedidos sin pagar | A la hora | Cron `resync-verifications` |
 | Ocultar negocios denunciados | A la 3ª denuncia de personas distintas | Trigger `on_report_suspend_business` |
 
 Todo lo de limpieza corre junto, **una vez por día a las 4 AM**
@@ -71,37 +74,39 @@ select jobname, schedule, active from cron.job;
 
 **Perfil → Panel de admin**, cinco pestañas:
 
+### Ingresos
+
+Lo que ganó Pintó en el período: comisiones de pedidos, mensualidades de
+negocios y Pintó Plus. Desde acá se cambia la comisión por venta y el precio
+de Plus. Detalle del modelo y la configuración de Mercado Pago en
+[PAGOS.md](PAGOS.md).
+
 ### Negocios — *sólo excepciones*
 
-Desde `020_negocios_autoservicio.sql` **ya no hay que aprobar nada**. Los
-negocios se publican al instante marcados como "Sin verificar", y se
-verifican solos cuando **5 personas distintas** canjean una promo en el
-local. Mientras tanto tienen tope de 2 promos activas y no pueden destacarse
-en la portada.
+Los negocios se publican al instante con **30 días de prueba**. Después
+necesitan un plan pago para seguir visibles, y el plan pago es lo que los
+**verifica**. Si dejan de pagar, se ocultan solos tras 3 días de gracia.
 
-Lo único que queda en esta pestaña es revisar los que se **ocultaron solos**
-por denuncias (3 personas distintas) y devolverlos si la denuncia era
-infundada. Salen primeros en la lista.
+Lo único que queda en esta pestaña es revisar los que se **ocultaron por
+denuncias** (3 personas distintas con cuentas de más de 7 días) y
+devolverlos si la denuncia era infundada.
 
-### Denuncias — *obligación de Google Play*
+### Denuncias
 
-Play exige que las denuncias de contenido se atiendan en un plazo razonable.
-Cada una se resuelve o se descarta. Si acumulás denuncias sin tocar y alguien
-reporta la app, es un problema de política, no técnico.
+Cada una se resuelve o se descarta. La lista muestra solo las pendientes y
+enlaza a lo denunciado.
 
 ### Campañas
 
-Destacar promos (`is_featured`) para que salgan arriba en la home. Es la
-palanca editorial: qué se ve primero.
+Destacar promos (`is_featured`) para que salgan arriba en la home. Solo se
+pueden destacar promos de negocios verificados (con plan pago).
 
-### Verificaciones
+### Métricas
 
-Marcar perfiles como verificados. Sube la confianza del resto para sumarse a
-sus planes.
+Conteos generales.
 
-### Estadísticas
-
-Conteos generales. Sólo para mirar.
+> La pestaña **Verificaciones** ya no existe: se sacó la verificación de
+> identidad. Verificado = paga (plan de negocio o Pintó Plus).
 
 ---
 
@@ -118,7 +123,5 @@ al panel — es la misma lógica que el globito de Avisos.
 cuánta gente vio una promo, cuántos armaron un plan y cuántos canjearon.
 Es el dato que le vas a querer mostrar a un comercio para que renueve.
 
-**Cobro de los planes de negocio.** `business_plan()` y `business_limits()`
-aplican los límites por plan contratado, pero no hay pasarela de pago: el
-alta y la baja se hacen a mano en la base. Para cobrar en Argentina, lo
-natural es `preapproval` de Mercado Pago.
+**Cobro de los planes de negocio**: ya está, con Mercado Pago (ver
+[PAGOS.md](PAGOS.md)).

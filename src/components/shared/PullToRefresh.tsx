@@ -32,10 +32,21 @@ export function PullToRefresh({
   const inicioY = useRef<number | null>(null);
   const yaVibro = useRef(false);
 
+  // Los listeners leen el estado por refs. Antes el efecto dependía de
+  // `tirando`, que cambia en cada touchmove: se daban de baja y de alta los
+  // cuatro listeners del document decenas de veces por segundo durante el
+  // gesto. Ahora se registran una sola vez.
+  const tirandoRef = useRef(0);
+  const refrescandoRef = useRef(false);
+  const onRefreshRef = useRef(onRefresh);
+  useEffect(() => { onRefreshRef.current = onRefresh; }, [onRefresh]);
+
   useEffect(() => {
+    const moverA = (v: number) => { tirandoRef.current = v; setTirando(v); };
+
     const alEmpezar = (e: TouchEvent) => {
       // Sólo cuenta si ya estamos arriba de todo: si no, el gesto es scroll.
-      if (window.scrollY > 0 || refrescando) { inicioY.current = null; return; }
+      if (window.scrollY > 0 || refrescandoRef.current) { inicioY.current = null; return; }
       inicioY.current = e.touches[0].clientY;
       yaVibro.current = false;
     };
@@ -43,12 +54,12 @@ export function PullToRefresh({
     const alMover = (e: TouchEvent) => {
       if (inicioY.current === null) return;
       const delta = e.touches[0].clientY - inicioY.current;
-      if (delta <= 0) { setTirando(0); return; }
+      if (delta <= 0) { if (tirandoRef.current !== 0) moverA(0); return; }
 
       // Resistencia: cuanto más se tira, menos acompaña. Da la sensación de
       // elástico en vez de la de arrastrar una caja.
       const seguido = Math.min(TOPE, delta * 0.5);
-      setTirando(seguido);
+      moverA(seguido);
 
       if (seguido >= UMBRAL && !yaVibro.current) {
         yaVibro.current = true;
@@ -57,15 +68,18 @@ export function PullToRefresh({
     };
 
     const alSoltar = async () => {
-      const llego = tirando >= UMBRAL;
+      const llego = tirandoRef.current >= UMBRAL;
+      const habiaGesto = inicioY.current !== null;
       inicioY.current = null;
-      setTirando(0);
-      if (!llego || refrescando) return;
+      if (tirandoRef.current !== 0) moverA(0);
+      if (!habiaGesto || !llego || refrescandoRef.current) return;
 
+      refrescandoRef.current = true;
       setRefrescando(true);
       try {
-        await onRefresh();
+        await onRefreshRef.current();
       } finally {
+        refrescandoRef.current = false;
         setRefrescando(false);
       }
     };
@@ -80,7 +94,7 @@ export function PullToRefresh({
       document.removeEventListener('touchend', alSoltar);
       document.removeEventListener('touchcancel', alSoltar);
     };
-  }, [tirando, refrescando, onRefresh]);
+  }, []);
 
   const visible = refrescando || tirando > 0;
   const listo = tirando >= UMBRAL;

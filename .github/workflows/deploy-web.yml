@@ -1,11 +1,8 @@
 # Publica la web en GitHub Pages.
 #
-# Para qué sirve: cuando alguien comparte un plan por WhatsApp, el que lo
-# recibe y no tiene la app instalada tiene que caer en ALGÚN lado. Sin esto,
-# el link no lleva a ninguna parte.
-#
-# Es la misma app: `output: 'export'` genera un sitio estático completo, así
-# que la web y la APK salen del mismo código.
+# Esta ES la app: Pintó es una PWA. Cada push a main publica la versión
+# nueva y los teléfonos que la tienen instalada la reciben solos (el service
+# worker muestra "Hay una versión nueva · Actualizar").
 
 name: Publicar web
 
@@ -93,6 +90,9 @@ jobs:
           # NUNCA poner acá la service_role / sb_secret_: esa saltea RLS.
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          # Clave PÚBLICA de push web (npm run vapid). Sin ella la app anda
+          # igual, pero no ofrece activar los avisos.
+          NEXT_PUBLIC_VAPID_PUBLIC_KEY: ${{ secrets.NEXT_PUBLIC_VAPID_PUBLIC_KEY }}
           # Un repo de proyecto se sirve bajo /<repo>/.
           NEXT_PUBLIC_BASE_PATH: /${{ github.event.repository.name }}
           NEXT_PUBLIC_SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}

@@ -130,26 +130,18 @@ semana"*, *"Aplica hasta las 19:00"*, *"Se agotaron los cupos"*.
 
 **Los límites se enforzan en la base**, con los triggers
 `enforce_campaign_quota` y `enforce_tier_quota`. No en el cliente: el cliente
-es un APK con la anon key adentro, así que cualquier límite que solo viva ahí
+es una app web con la anon key adentro, así que cualquier límite que solo viva ahí
 es decorativo — se saltea con una llamada HTTP.
 
 El escalonado no es arbitrario: **1 escalón en el plan gratis** hace que la
 escalera —la función más valiosa— sea justamente la razón para pagar.
 
-### Lo que falta: el cobro
+### El cobro
 
-No hay pasarela integrada. `/negocio/plan` muestra los planes y abre un mail
-a soporte; la suscripción se activa a mano:
-
-```sql
-insert into business_subscriptions (business_id, plan_id, status)
-values ('<business>', (select id from pricing_plans where slug='starter'), 'active');
-```
-
-Para automatizarlo, en Argentina lo natural es **Mercado Pago** con
-suscripciones (`preapproval`): un webhook a una Edge Function que inserte o
-cancele la fila de `business_subscriptions`. La tabla ya está preparada
-(`status`, `starts_at`, `ends_at`).
+Implementado con Mercado Pago (`024` + Edge Functions `checkout` y
+`mp-webhook`). Los negocios tienen 30 días de prueba y después pagan para
+seguir visibles; el plan pago los verifica. Las ventas dentro de la app
+dejan una comisión automática. Todo en [PAGOS.md](PAGOS.md).
 
 ---
 

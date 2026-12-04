@@ -1,204 +1,123 @@
-# Pintó — Plataforma de Activación Comercial Local
+# Pintó — la ciudad en una app
 
-> "Encontrá qué hacer hoy cerca tuyo: promos, planes y experiencias reales."
+> "Encontrá qué hacer hoy cerca tuyo: promos, planes, pedidos y los negocios
+> de tu ciudad, sin saltar entre Instagram y WhatsApp."
+
+**Para las personas**: descubrir promos, armar planes con amigos (el
+descuento crece con el grupo), seguir a los negocios, ver sus historias,
+pedir y pagar desde la app, chatear con el local.
+
+**Para los negocios**: su vidriera (publicaciones, historias, carta), los
+pedidos pagados en vivo, el chat con clientes con respuestas rápidas y
+automáticas, promos condicionadas, check-in por QR, fidelidad y métricas.
+Todo en el teléfono.
+
+**Para Pintó**: comisión automática en cada venta, mensualidad de los
+negocios (pagan para aparecer) y Pintó Plus. Ver [docs/PAGOS.md](docs/PAGOS.md).
 
 ## Stack
 
-- **Frontend:** Next.js 14 + TypeScript + Tailwind CSS
-- **Backend:** Supabase (Auth, Postgres, RLS)
-- **State:** TanStack Query
-- **Forms:** React Hook Form + Zod
-- **Mobile:** Capacitor (Android/iOS)
-- **Icons:** Lucide React
+- **App**: Next.js 14 (export estático) + TypeScript + Tailwind, como **PWA**:
+  se instala desde el navegador, sin tiendas ([docs/PWA.md](docs/PWA.md)).
+- **Backend**: Supabase (Auth, Postgres con RLS, Storage, Realtime, Edge Functions).
+- **Pagos**: Mercado Pago (Checkout Pro con `marketplace_fee` + suscripciones).
+- **Push**: Web Push (VAPID) desde la Edge Function `send-push`, sin Firebase.
+- **Estado**: TanStack Query · **Íconos**: Lucide.
 
-## Setup
-
-### 1. Instalar dependencias
+## Puesta en marcha
 
 ```bash
 npm install
+cp .env.example .env.local   # completar
+npm run dev                  # http://localhost:3000
 ```
 
-### 2. Configurar variables de entorno
+Variables (`.env.local` en desarrollo, secrets del repo en GitHub):
+`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+`NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (`npm run vapid`).
+Se inlinean en el build: si cambian, hay que volver a compilar.
 
-Crear `.env.local` (no está versionado):
+### Base de datos
 
-```env
-# El project ref lo ves en la URL del dashboard:
-# supabase.com/dashboard/project/<ESTE_ES_EL_REF>
-# (el README tenía hardcodeado un ref viejo que ya no existe)
-NEXT_PUBLIC_SUPABASE_URL=https://<TU_PROJECT_REF>.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=tu_anon_key_aqui
-# URL pública donde están publicadas las páginas. Obligatoria para que el mail
-# de recuperación de contraseña no apunte a https://localhost dentro del APK.
-NEXT_PUBLIC_SITE_URL=https://nahufigueroa97.github.io/Pinto
-```
+En **Supabase → SQL Editor**, correr las migraciones de
+`supabase/migrations/` **en orden numérico**. Si la base ya existe, primero
+`000_diagnostico.sql`: lista qué falta sin modificar nada. De la `021` en
+adelante son nuevas de esta versión y se pueden volver a correr sin problema.
 
-> `next build` inlinea estas variables **en tiempo de build**: si cambian hay
-> que recompilar y volver a hacer `cap sync`.
+> ⚠️ Después de aplicar la `021`, **rotar la service_role key**: hasta ahí
+> estaba expuesta (detalle en [docs/AUDITORIA_2026-12.md](docs/AUDITORIA_2026-12.md)
+> y el paso a paso en [docs/PWA.md](docs/PWA.md#️-rotar-la-service_role-key-obligatorio)).
 
-### 3. Crear tablas en Supabase
+### Edge Functions
 
-Ir al [Dashboard de Supabase](https://supabase.com/dashboard) → **SQL Editor**.
+| Función | Para qué | Deploy |
+|---|---|---|
+| `send-push` | Push web | `--no-verify-jwt` |
+| `mp-connect` | El negocio conecta Mercado Pago | normal |
+| `mp-oauth` | Vuelta del OAuth de MP | `--no-verify-jwt` |
+| `checkout` | Pedidos, planes, Plus, devoluciones | normal |
+| `mp-webhook` | Confirmaciones de Mercado Pago | `--no-verify-jwt` |
+| `cleanup-storage` | Limpieza de archivos | normal |
 
-Si la base ya existe, primero correr `supabase/migrations/000_diagnostico.sql`:
-no modifica nada y lista qué migraciones están aplicadas y cuáles no. El
-historial del repo y el estado real de la base pueden no coincidir.
+Secrets y configuración: [docs/PWA.md](docs/PWA.md) y [docs/PAGOS.md](docs/PAGOS.md).
 
-Después ejecutar los archivos que falten **en orden numérico**, del `001` al
-`011`. Las `010` y `011` son idempotentes y arrancan con un preflight que falla
-de entrada, listando todo lo que falta, si detectan migraciones previas sin
-aplicar.
+### Publicar
 
-> ⚠️ No correr `007_avatar_storage.sql` ni la sección de Storage de
-> `009_auto_cleanup.sql` **después** de la `010`: recrearían las policies
-> inseguras que la 010 reemplaza. La `010` ya crea los buckets si faltan.
-
-> `010_security_fixes.sql` corrige agujeros de seguridad reales (escalada a
-> admin, fuga de chats privados, avatares sobrescribibles). No es opcional.
-> Detalle en [docs/AUDITORIA_2026-09.md](docs/AUDITORIA_2026-09.md).
-
-### 4. Correr en desarrollo
+Push a `main` → GitHub Actions publica en GitHub Pages. Las apps instaladas
+reciben la versión nueva con un "Actualizar".
 
 ```bash
-npm run dev
+npm run verify   # typecheck + lint + chequeos de embeds y spinners
+npm run build    # export estático en out/
 ```
 
-La app estará en `http://localhost:3000`.
-
-### 5. Build para producción
-
-```bash
-npm run build
-```
-
-### 6. Notificaciones push
-
-Requiere configuración fuera del repo (cuenta de servicio de Firebase, desplegar
-la Edge Function y programarla). Paso a paso en
-[docs/FCM_PUSH_NOTIFICATIONS.md](docs/FCM_PUSH_NOTIFICATIONS.md).
-
-### 7. Build para Android
-
-```bash
-npm run build:mobile    # Build + sync
-npm run open:android    # Abre Android Studio
-```
-
-Los dos flujos habituales:
-
-```bash
-npm run android:dev       # build + instalar por USB en el teléfono (loop rápido)
-npm run android:release   # build + generar el .aab para Play Console
-npm run android:logs      # logcat filtrado (Capacitor, consola, FCM)
-```
-
-La versión se toca en **un solo lugar**, `android/gradle.properties`:
-
-```properties
-pintoVersionCode=3      # +1 en cada subida a Play, si no lo rechaza
-pintoVersionName=2.0.1
-```
-
-Guía completa (preparar el teléfono, firma, troubleshooting):
-[docs/BUILD_ANDROID.md](docs/BUILD_ANDROID.md).
-
-Para firmar el release, crear `android/keystore.properties` (no versionado):
-
-```properties
-RELEASE_STORE_FILE=/ruta/absoluta/al/pinto.keystore
-RELEASE_STORE_PASSWORD=...
-RELEASE_KEY_ALIAS=...
-RELEASE_KEY_PASSWORD=...
-```
-
-Sin ese archivo el build de release compila sin firmar, en vez de fallar con un
-error críptico de keystore.
-
-## Estructura del Proyecto
+## Estructura
 
 ```
 src/
-├── app/                  # Páginas (App Router)
-│   ├── page.tsx          # Home (feed de campañas)
-│   ├── login/            # Login
-│   ├── registro/         # Registro (user/business)
-│   ├── explorar/         # Explorar negocios
-│   ├── campana/[id]/     # Detalle de campaña
-│   ├── negocio/          # Dashboard del negocio
-│   │   ├── nuevo/        # Crear negocio
-│   │   ├── campanas/     # Gestión de campañas
-│   │   └── reservas/     # Reservas recibidas
-│   │   ├── checkin/      # Lector de QR para validar reservas
-│   │   └── fidelidad/    # Tarjetas de fidelidad del negocio
-│   ├── favoritos/        # Favoritos del usuario
-│   ├── reservas/         # Mis reservas (+ QR de check-in)
-│   ├── mensajes/         # Bandeja de entrada del usuario
-│   ├── planes/           # Planes sociales (chat, fotos, valorar)
-│   ├── perfil/           # Perfil (+ editar, ver, eliminar cuenta)
-│   ├── privacidad/       # Política de privacidad
-│   ├── seguridad-infantil/
-│   └── admin/            # Panel admin
-├── components/
-│   ├── layout/           # BottomNav, Header
-│   └── providers/        # QueryClient, Auth
+├── app/
+│   ├── page.tsx              # Inicio: historias, promos, novedades de negocios
+│   ├── instalar/             # Guía de instalación por plataforma
+│   ├── local/                # Página pública del negocio (perfil + carta + carrito)
+│   ├── pedidos/              # Mis pedidos (seguimiento en vivo)
+│   ├── plus/                 # Pintó Plus (insignia de verificado)
+│   ├── mensajes/             # Chat con negocios (con fotos)
+│   ├── planes/               # Planes sociales (chat, fotos, valorar)
+│   ├── campana/ reservas/ favoritos/ fidelidad/ avisos/ perfil/ explorar/ cerca/ feed/
+│   ├── negocio/
+│   │   ├── pedidos/          # Cola de pedidos en vivo
+│   │   ├── publicar/         # Publicaciones e historias
+│   │   ├── catalogo/         # Carta / productos
+│   │   ├── cobros/           # Conectar Mercado Pago
+│   │   ├── plan/             # Mensualidad y visibilidad
+│   │   ├── ajustes/          # Respuesta automática, logo, QR del local
+│   │   └── campanas/ reservas/ checkin/ fidelidad/ finanzas/ mensajes/
+│   └── admin/                # Ingresos, negocios, denuncias, campañas
+├── components/ (layout, pwa, social, business, admin, shared)
 ├── lib/
-│   ├── supabase.ts       # Cliente Supabase
-│   ├── auth.tsx          # AuthContext + useAuth
-│   ├── pushNotifications.ts  # FCM: registro y baja del token
-│   ├── notifications.ts  # Notificaciones locales + polling de respaldo
-│   ├── blocks.ts         # Bloqueo de usuarios
-│   ├── moderation.ts     # Filtro de contenido
-│   ├── money.ts          # Parseo de importes en formato es-AR
-│   ├── qr.ts             # QR de reserva
-│   └── geolocation.ts    # Ubicación y distancias
-├── types/
-│   └── database.ts       # TypeScript types
-
+│   ├── pwa.ts                # Instalación, actualización y push web
+│   ├── supabase.ts auth.tsx business.ts cart.ts offers.ts …
+public/
+├── sw.js                     # Service worker (caché, push, compartir)
+└── icons/
 supabase/
-├── migrations/           # SQL schema + RLS + seeds (001 → 011)
-└── functions/
-    └── send-push/        # Edge Function que entrega los push por FCM
+├── migrations/               # 001 → 025
+└── functions/                # send-push, checkout, mp-*, cleanup-storage
 ```
 
 ## Roles
 
 | Rol | Acceso |
 |-----|--------|
-| `user` | Explorar, reservar, favoritos |
-| `business` | Dashboard, campañas, métricas |
-| `admin` | Gestión global, moderar, destacar |
+| `user` | Explorar, planes, pedidos, chat, favoritos, Plus |
+| `business` | Panel, pedidos, publicar, catálogo, cobros, promos |
+| `admin` | Ingresos, moderación, destacar (se otorga a mano: [docs/ADMINISTRACION.md](docs/ADMINISTRACION.md)) |
 
-## Decisiones Técnicas
+## Documentación
 
-- **Static Export** para compatibilidad con Capacitor
-- **Client-side rendering** con TanStack Query para data fetching
-- **RLS policies** en todas las tablas para seguridad
-- **Trigger SQL** para auto-crear perfil al registrarse
-- **Analytics events** table para tracking de conversiones
-- **Demo user** en seed data para testing rápido
-
-## Estado
-
-- [x] Notificaciones push (FCM vía Capacitor) — falta configurar Firebase
-- [x] Chat entre usuario y negocio
-- [x] Mapas con ubicación de negocios
-- [x] Check-in con QR code y programa de fidelidad
-- [x] Bloqueo y denuncia de usuarios
-- [ ] Sistema de pagos para suscripciones
-- [ ] Algoritmo de recomendaciones
-- [ ] Soporte de iOS (falta `GoogleService-Info.plist` y la clave APNs)
-
-## Ofertas comerciales y monetización
-
-El negocio publica promos **condicionadas** (escalera de descuento por tamaño
-de grupo, días, franja horaria, cupo) y los planes sociales se arman para
-desbloquearlas. Los límites por plan de suscripción se enforzan en la base.
-
-Diseño, modelo de datos e ideas: [docs/MONETIZACION.md](docs/MONETIZACION.md).
-
-## Antes de publicar en Google Play
-
-Leer [docs/AUDITORIA_2026-09.md](docs/AUDITORIA_2026-09.md): tiene el detalle de
-los bugs corregidos y la lista de lo que queda por hacer fuera del repo
-(migraciones, secrets de Firebase, cuestionario de Data Safety).
+- [docs/PWA.md](docs/PWA.md): instalación, push, publicar versiones, rotar claves.
+- [docs/PAGOS.md](docs/PAGOS.md): el modelo de ingresos y cómo configurar Mercado Pago.
+- [docs/ADMINISTRACION.md](docs/ADMINISTRACION.md): qué se maneja solo y qué requiere intervención.
+- [docs/MONETIZACION.md](docs/MONETIZACION.md): promos condicionadas y planes.
+- [docs/AUDITORIA_2026-12.md](docs/AUDITORIA_2026-12.md): la última auditoría.
+- [docs/RETENCION.md](docs/RETENCION.md), [docs/WEB_GITHUB_PAGES.md](docs/WEB_GITHUB_PAGES.md).

@@ -68,6 +68,18 @@ module.exports = {
         sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
         display: ['var(--font-outfit)', 'system-ui', 'sans-serif'],
       },
+      keyframes: {
+        'slide-up': { from: { transform: 'translateY(16px)', opacity: '0' }, to: { transform: 'none', opacity: '1' } },
+        'fade-in': { from: { opacity: '0' }, to: { opacity: '1' } },
+        'pop': { '0%': { transform: 'scale(1)' }, '40%': { transform: 'scale(1.25)' }, '100%': { transform: 'scale(1)' } },
+        'story-ring': { to: { transform: 'rotate(360deg)' } },
+      },
+      animation: {
+        'slide-up': 'slide-up .28s cubic-bezier(.2,.8,.2,1) both',
+        'fade-in': 'fade-in .2s ease-out both',
+        'pop': 'pop .35s ease-out',
+        'story-ring': 'story-ring 2.4s linear infinite',
+      },
       borderRadius: {
         '2xl': '1rem',
         '3xl': '1.5rem',

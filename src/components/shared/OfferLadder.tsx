@@ -54,12 +54,14 @@ export function OfferLadder({
       </div>
 
       <div className="divide-y divide-line">
-        {sorted.map(tier => {
+        {sorted.map((tier, i) => {
           const isReached = tier.min_people <= partySize;
           const isCurrent = current?.min_people === tier.min_people;
           return (
             <div
-              key={tier.min_people}
+              // Con datos viejos puede haber dos escalones del mismo tamaño
+              // (antes no se validaba): la clave por min_people duplicaba.
+              key={tier.id ?? `${tier.min_people}-${i}`}
               className={`flex items-center gap-3 px-4 py-2.5 ${isCurrent ? 'bg-brand-50/60' : ''}`}
             >
               <div
@@ -70,7 +72,7 @@ export function OfferLadder({
                 {isReached ? <Check size={14} /> : <Users size={13} />}
               </div>
               <p className={`text-sm flex-1 ${isReached ? 'text-ink font-medium' : 'text-faint'}`}>
-                {tier.min_people === 1 ? 'Viniendo solo' : `${tier.min_people} o más personas`}
+                {tier.min_people <= 1 ? 'Desde 1 persona' : `${tier.min_people} o más personas`}
               </p>
               <span
                 className={`text-sm font-bold ${isReached ? 'text-brand-600' : 'text-faint'}`}

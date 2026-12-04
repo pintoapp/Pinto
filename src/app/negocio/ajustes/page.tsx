@@ -1,0 +1,365 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import QRCode from 'qrcode';
+import { Camera, Copy, Download, MessageSquareReply, Share2, Store } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
+import { moderateContent } from '@/lib/moderation';
+import { withBase } from '@/lib/navigation';
+import { exito, error as hapticError, tap } from '@/lib/haptics';
+import type { Business } from '@/types/database';
+import { Banner, BusinessGate, PageHeader, errMsg, prepareImage, uploadBusinessMedia } from '@/components/business/kit';
+
+/**
+ * Ajustes del negocio: respuesta automática, logo y el link para compartir.
+ *
+ * Son las tres cosas que el comercio tenía resueltas en WhatsApp Business
+ * e Instagram (mensaje de bienvenida, foto de perfil, link en la bio). Si no
+ * las encuentra acá, no se muda.
+ */
+
+// Columnas de 025 que todavía no están en el tipo Business.
+type BusinessWithSettings = Business & { auto_reply?: string | null; auto_reply_enabled?: boolean };
+
+const MAX_REPLY = 300;
+
+const EJEMPLOS = [
+  '¡Hola! Gracias por escribirnos 🙌 Te respondemos en un ratito.',
+  '¡Hola! Atendemos de lunes a sábado de 8 a 20. Si querés pedir, lo hacés directo desde nuestra página en Pintó.',
+  '¡Gracias por tu mensaje! Ahora estamos con mucha gente, en cuanto podamos te contestamos 😊',
+];
+
+/**
+ * Dirección pública de la web.
+ *
+ * Se prefiere NEXT_PUBLIC_SITE_URL: dentro de la app instalada el origen
+ * puede ser el del WebView (capacitor://localhost) y ese link no le sirve a
+ * nadie. Si no está configurada se usa el origen actual, que en la PWA es
+ * el dominio real.
+ */
+function siteOrigin(): string {
+  const raw = (process.env.NEXT_PUBLIC_SITE_URL ?? '').trim().replace(/\/+$/, '');
+  try {
+    if (raw && /^https?:/.test(raw) && !/[<>{}\s]/.test(raw)) {
+      const u = new URL(raw);
+      if (u.hostname.includes('.')) return u.origin;
+    }
+  } catch { /* valor de ejemplo: se ignora */ }
+  return typeof window !== 'undefined' ? window.location.origin : '';
+}
+
+export default function AjustesPage() {
+  const { business: raw, isLoading, error, refetch, isFetching } = useMyBusiness();
+  const business = raw as BusinessWithSettings | null;
+
+  return (
+    <div className="max-w-lg mx-auto pb-[calc(5rem+env(safe-area-inset-bottom,0px))]">
+      <PageHeader title="Ajustes del negocio" subtitle={business?.name} />
+      <BusinessGate
+        isLoading={isLoading}
+        error={error}
+        hasBusiness={!!business}
+        onRetry={() => { void refetch(); }}
+        isRetrying={isFetching}
+      >
+        {business && (
+          <div className="px-4 space-y-4">
+            <LogoCard business={business} />
+            <AutoReplyCard business={business} />
+            <ShareCard business={business} />
+          </div>
+        )}
+      </BusinessGate>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------
+// Logo
+// ------------------------------------------------------------
+
+function LogoCard({ business }: { business: BusinessWithSettings }) {
+  const queryClient = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [msg, setMsg] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+
+  const upload = useMutation({
+    mutationFn: async (file: File) => {
+      // Cuadrado y chico: se muestra a 40-96 px en toda la app.
+      const blob = await prepareImage(file, { maxSide: 512, aspect: 1, quality: 0.9 });
+      setPreview(URL.createObjectURL(blob));
+      const url = await uploadBusinessMedia(business.id, blob, 'logo');
+      const { error } = await supabase.from('businesses').update({ logo_url: url }).eq('id', business.id);
+      if (error) throw error;
+    },
+    onMutate: () => setMsg(null),
+    onSuccess: () => {
+      void exito();
+      setMsg({ tone: 'ok', text: 'Logo actualizado' });
+      void queryClient.invalidateQueries({ queryKey: MY_BUSINESS_KEY });
+    },
+    onError: (e) => {
+      void hapticError();
+      setPreview(null);
+      setMsg({ tone: 'error', text: errMsg(e, 'No se pudo subir el logo') });
+    },
+  });
+
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+
+  const src = preview ?? business.logo_url;
+
+  return (
+    <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
+      <div className="flex items-center gap-4">
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={upload.isPending}
+          aria-label="Cambiar logo"
+          className="relative w-20 h-20 rounded-full bg-subtle border border-line overflow-hidden shrink-0 flex items-center justify-center"
+        >
+          {src
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={src} alt="" className={`w-full h-full object-cover ${upload.isPending ? 'opacity-50' : ''}`} />
+            : <Store size={28} className="text-faint" />}
+          <span className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-brand-500 text-white flex items-center justify-center border-2 border-surface">
+            <Camera size={14} />
+          </span>
+        </button>
+        <div className="min-w-0">
+          <h2 className="font-display font-bold text-ink">Logo</h2>
+          <p className="text-xs text-muted">Es lo que se ve en tus historias, el chat y el mapa. Mejor cuadrado y con fondo liso.</p>
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            disabled={upload.isPending}
+            className="min-h-[44px] text-sm font-semibold text-brand-600"
+          >
+            {upload.isPending ? 'Subiendo…' : src ? 'Cambiar logo' : 'Subir logo'}
+          </button>
+        </div>
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload.mutate(f); }}
+      />
+      {msg && <div className="mt-3"><Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner></div>}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------
+// Respuesta automática
+// ------------------------------------------------------------
+
+function AutoReplyCard({ business }: { business: BusinessWithSettings }) {
+  const queryClient = useQueryClient();
+  const [enabled, setEnabled] = useState(!!business.auto_reply_enabled);
+  const [text, setText] = useState(business.auto_reply ?? '');
+  const [msg, setMsg] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  const dirty = enabled !== !!business.auto_reply_enabled || text.trim() !== (business.auto_reply ?? '').trim();
+
+  const save = useMutation({
+    mutationFn: async (next: { enabled: boolean; text: string }) => {
+      const t = next.text.trim();
+      if (next.enabled && !t) throw new Error('Escribí el mensaje antes de activarla');
+      if (t.length > MAX_REPLY) throw new Error(`Puede tener hasta ${MAX_REPLY} letras`);
+      const mod = moderateContent(t);
+      if (!mod.ok) throw new Error(mod.reason);
+      const { error } = await supabase.from('businesses')
+        .update({ auto_reply: t || null, auto_reply_enabled: next.enabled })
+        .eq('id', business.id);
+      if (error) throw error;
+    },
+    onMutate: () => setMsg(null),
+    onSuccess: (_d, next) => {
+      void exito();
+      setMsg({ tone: 'ok', text: next.enabled ? 'Listo: la respuesta automática está activa' : 'Respuesta automática apagada' });
+      void queryClient.invalidateQueries({ queryKey: MY_BUSINESS_KEY });
+    },
+    onError: (e, next) => {
+      void hapticError();
+      // El interruptor vuelve a como estaba si no se pudo guardar.
+      if (next.enabled !== !!business.auto_reply_enabled) setEnabled(!!business.auto_reply_enabled);
+      setMsg({ tone: 'error', text: errMsg(e, 'No se pudo guardar') });
+    },
+  });
+
+  return (
+    <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
+      <div className="flex items-start gap-3">
+        <span className="w-10 h-10 rounded-xl bg-accent-50 dark:bg-accent-500/15 text-accent-600 flex items-center justify-center shrink-0">
+          <MessageSquareReply size={20} />
+        </span>
+        <div className="flex-1 min-w-0">
+          <h2 className="font-display font-bold text-ink">Respuesta automática</h2>
+          <p className="text-xs text-muted">
+            Contesta sola al primer mensaje de cada cliente (una vez cada 12 h), como el saludo de WhatsApp Business.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label="Activar respuesta automática"
+          onClick={() => {
+            void tap();
+            const next = !enabled;
+            setEnabled(next);
+            // Apagarla se guarda en el acto; prenderla espera a que haya texto.
+            if (!next || text.trim()) save.mutate({ enabled: next, text });
+          }}
+          className="min-w-[52px] min-h-[44px] flex items-center justify-center shrink-0"
+        >
+          <span className={`w-11 h-6 rounded-full p-0.5 transition-colors ${enabled ? 'bg-green-500' : 'bg-line-strong'}`}>
+            <span className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${enabled ? 'translate-x-5' : ''}`} />
+          </span>
+        </button>
+      </div>
+
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={MAX_REPLY}
+        rows={3}
+        placeholder="¡Hola! Gracias por escribirnos, ya te respondemos."
+        className="mt-3 w-full px-3.5 py-2.5 rounded-xl border border-line-strong bg-surface text-ink text-[16px] outline-none focus:border-brand-400 resize-none"
+      />
+      <p className="text-xs text-faint text-right">{text.length}/{MAX_REPLY}</p>
+
+      <p className="text-xs font-semibold text-muted mt-1 mb-1.5">Ideas para arrancar</p>
+      <div className="space-y-1.5">
+        {EJEMPLOS.map((e) => (
+          <button
+            key={e}
+            type="button"
+            onClick={() => { void tap(); setText(e); }}
+            className="w-full text-left min-h-[44px] px-3 py-2 rounded-xl bg-subtle text-xs text-ink-soft active:bg-line"
+          >
+            {e}
+          </button>
+        ))}
+      </div>
+
+      {msg && <div className="mt-3"><Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner></div>}
+
+      <button
+        type="button"
+        onClick={() => save.mutate({ enabled, text })}
+        disabled={!dirty || save.isPending}
+        className="mt-3 w-full min-h-[48px] rounded-2xl bg-brand-500 text-white font-bold disabled:opacity-40 active:scale-[0.98] transition"
+      >
+        {save.isPending ? 'Guardando…' : 'Guardar'}
+      </button>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------
+// Link y QR
+// ------------------------------------------------------------
+
+function ShareCard({ business }: { business: BusinessWithSettings }) {
+  const [qr, setQr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [origin, setOrigin] = useState('');
+
+  // El origen se resuelve en el cliente: en el export estático no hay window.
+  useEffect(() => { setOrigin(siteOrigin()); }, []);
+
+  const url = useMemo(() => (origin ? `${origin}${withBase(`/local/?id=${business.id}`)}` : ''), [origin, business.id]);
+
+  // Grande (1024 px) para que impreso en A5 siga siendo nítido y se lea
+  // desde lejos en el mostrador. Corrección de errores 'Q': aguanta una
+  // esquina manchada o un reflejo del plástico.
+  useEffect(() => {
+    if (!url) return;
+    let cancelled = false;
+    QRCode.toDataURL(url, { width: 1024, margin: 2, errorCorrectionLevel: 'Q', color: { dark: '#1A1A2E', light: '#FFFFFF' } })
+      .then((d) => { if (!cancelled) setQr(d); })
+      .catch(() => { if (!cancelled) setQr(null); });
+    return () => { cancelled = true; };
+  }, [url]);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      void exito();
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Sin permiso de portapapeles (WebView viejo): que lo copie a mano.
+      window.prompt('Copiá el link:', url);
+    }
+  };
+
+  const share = async () => {
+    void tap();
+    const text = `Pedí y pagá en ${business.name} desde Pintó 👇`;
+    if (typeof navigator.share === 'function') {
+      try { await navigator.share({ title: business.name, text, url }); return; }
+      catch (e) { if ((e as Error)?.name === 'AbortError') return; }
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, '_blank');
+  };
+
+  const download = () => {
+    if (!qr) return;
+    void tap();
+    const a = document.createElement('a');
+    a.href = qr;
+    a.download = `qr-${business.slug || 'mi-negocio'}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  return (
+    <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
+      <h2 className="font-display font-bold text-ink">Tu página en Pintó</h2>
+      <p className="text-xs text-muted">Ponelo en la bio de Instagram, en tu estado de WhatsApp y en el mostrador.</p>
+
+      <div className="mt-3 flex items-center gap-2 rounded-xl bg-subtle px-3 py-2.5">
+        <p className="flex-1 min-w-0 text-xs text-ink-soft truncate font-mono">{url || 'Cargando…'}</p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 mt-2">
+        <button type="button" onClick={() => { void copy(); }} disabled={!url}
+          className="min-h-[48px] rounded-xl border border-line-strong flex items-center justify-center gap-2 text-sm font-semibold text-ink-soft disabled:opacity-50">
+          <Copy size={16} /> {copied ? '¡Copiado!' : 'Copiar'}
+        </button>
+        <button type="button" onClick={() => { void share(); }} disabled={!url}
+          className="min-h-[48px] rounded-xl bg-brand-500 text-white flex items-center justify-center gap-2 text-sm font-bold disabled:opacity-50">
+          <Share2 size={16} /> Compartir
+        </button>
+      </div>
+
+      <div className="mt-5 rounded-2xl border border-line p-4 text-center">
+        <p className="text-sm font-semibold text-ink">QR para el mostrador</p>
+        <p className="text-xs text-muted">El cliente lo escanea, ve tu carta y paga sin hacer fila.</p>
+        {qr ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={qr} alt={`Código QR de ${business.name}`} className="mx-auto mt-3 w-52 h-52 rounded-xl bg-white p-1" />
+        ) : (
+          <div className="mx-auto mt-3 w-52 h-52 skeleton rounded-xl" aria-busy="true" />
+        )}
+        <button
+          type="button"
+          onClick={download}
+          disabled={!qr}
+          className="mt-3 w-full min-h-[48px] rounded-xl bg-ink text-canvas flex items-center justify-center gap-2 text-sm font-bold disabled:opacity-50"
+        >
+          <Download size={16} /> Descargar QR para imprimir
+        </button>
+      </div>
+    </section>
+  );
+}

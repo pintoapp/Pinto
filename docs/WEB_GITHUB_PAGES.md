@@ -7,7 +7,7 @@ la app instalada tiene que caer en algún lado. Sin web, el link no lleva a
 ninguna parte.
 
 Es la misma app: `output: 'export'` genera un sitio estático completo, así
-que la web y la APK salen del mismo código. No hay que mantener dos cosas.
+que la web ES la app (PWA). No hay que mantener dos cosas.
 
 Tu URL va a ser: **`https://nahufigueroa97.github.io/Pinto/`**
 
@@ -36,7 +36,7 @@ Creá estos dos (el nombre tiene que ser exacto):
 > `.env.local`. La `service_role` / `sb_secret_` **nunca** — esa saltea todos
 > los permisos de la base y quedaría publicada.
 >
-> (La anon key es pública por diseño: ya viaja adentro del APK. Va como
+> (La anon key es pública por diseño: ya viaja en la web. Va como
 > secret sólo por prolijidad.)
 
 ## Paso 3 — Prender Pages
@@ -52,25 +52,11 @@ minutos. Cuando termina con el tilde verde, entrá a
 
 De ahí en adelante se republica sola con cada push a `main`.
 
-## Paso 5 — Que la APK sepa dónde está la web
+## Paso 5 — Push y links
 
-En tu `.env.local` local, agregá:
-
-```
-NEXT_PUBLIC_SITE_URL=https://nahufigueroa97.github.io/Pinto
-```
-
-Y volvé a compilar la app:
-
-```bash
-npm run android:dev
-```
-
-Desde ahí, el botón **"Invitar gente a este plan"** comparte un link de
-verdad en lugar de sólo el texto.
-
-> Esta variable se inlinea en tiempo de build. Si la cambiás, hay que rehacer
-> el build sí o sí — no alcanza con reinstalar.
+El workflow ya define `NEXT_PUBLIC_SITE_URL` y el prefijo `/Pinto`. Falta solo
+el secret `NEXT_PUBLIC_VAPID_PUBLIC_KEY` para los avisos (ver
+[PWA.md](PWA.md)).
 
 ---
 

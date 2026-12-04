@@ -63,7 +63,16 @@ export function Onboarding() {
   const actual = PASOS[paso];
 
   return (
-    <div className="fixed inset-0 z-[60] bg-canvas flex flex-col">
+    // Recortes del notch y del home indicator: en la PWA instalada (pantalla
+    // completa) la X quedaba debajo de la isla y el botón principal pegado
+    // a la barra de gestos.
+    <div
+      className="fixed inset-0 z-[60] bg-canvas flex flex-col"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Presentación de Pintó"
+      style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+    >
       <div className="flex justify-end p-3">
         <button
           onClick={() => { void tap(); cerrar(); }}

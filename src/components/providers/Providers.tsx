@@ -2,10 +2,13 @@
 
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { useState, useEffect, type ReactNode } from 'react';
-import { initNotifications, startNotificationPolling, stopNotificationPolling } from '@/lib/notifications';
-import { initDeepLinks } from '@/lib/deepLinks';
-import { onNavigationRequest, navigateTo } from '@/lib/navigation';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { startNotificationPolling, stopNotificationPolling, onNotificationsChanged } from '@/lib/notifications';
+import { onNavigationRequest, navigateTo, requestNavigation } from '@/lib/navigation';
+import { startPwa, setBadge } from '@/lib/pwa';
+import { safeRoute } from '@/lib/pushNotifications';
+import { useUnreadCount, UNREAD_KEY, AVISOS_KEY } from '@/lib/inbox';
+import { PwaPrompts } from '@/components/pwa/PwaPrompts';
 import { useRouter, usePathname } from 'next/navigation';
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary';
 import { TemaProvider } from '@/lib/theme';
@@ -15,23 +18,43 @@ function NotificationManager() {
   // instancia nueva en cada refresco de token, así que con [user] el efecto
   // se reejecutaba cada hora y reiniciaba el polling sin necesidad.
   const userId = useAuth().user?.id ?? null;
+  const queryClient = useQueryClient();
+  const prevUser = useRef<string | null>(null);
+  const sinLeer = useUnreadCount();
 
   useEffect(() => {
+    // Cambió la cuenta en este teléfono (logout, o login de otra persona):
+    // nada de lo cacheado del anterior puede quedar a la vista.
+    if (prevUser.current && prevUser.current !== userId) queryClient.clear();
+    prevUser.current = userId;
+
     if (!userId) {
       stopNotificationPolling();
       return;
     }
-    let cancelled = false;
-    initNotifications().then(() => {
-      if (!cancelled) startNotificationPolling(userId);
+    startNotificationPolling(userId);
+    const off = onNotificationsChanged(() => {
+      void queryClient.invalidateQueries({ queryKey: UNREAD_KEY });
+      void queryClient.invalidateQueries({ queryKey: AVISOS_KEY });
     });
-    // Los links compartidos tienen que rutear igual que un push.
-    void initDeepLinks();
     return () => {
-      cancelled = true;
+      off();
       stopNotificationPolling();
     };
-  }, [userId]);
+  }, [userId, queryClient]);
+
+  // El globito sobre el ícono de la app instalada, como WhatsApp.
+  useEffect(() => { void setBadge(userId ? sinLeer : 0); }, [sinLeer, userId]);
+
+  // Mensajes del service worker: un toque en una notificación navega sin
+  // recargar; un push que llega con la app abierta refresca los datos.
+  useEffect(() => startPwa(
+    (route) => { const r = safeRoute(route); if (r) requestNavigation(r); },
+    () => {
+      void queryClient.invalidateQueries({ queryKey: UNREAD_KEY });
+      void queryClient.invalidateQueries({ queryKey: AVISOS_KEY });
+    },
+  ), [queryClient]);
 
   return null;
 }
@@ -91,7 +114,10 @@ export function Providers({ children }: { children: ReactNode }) {
         staleTime: 1000 * 60,       // 1 min
         gcTime: 1000 * 60 * 5,      // 5 min
         retry: 1,
-        refetchOnWindowFocus: false,
+        // En una PWA "volver a la app" es el foco de la ventana: refrescar
+        // ahí es lo que hace que no se vean datos de hace una hora.
+        refetchOnWindowFocus: true,
+        networkMode: 'always',
       },
     },
   }));
@@ -103,6 +129,7 @@ export function Providers({ children }: { children: ReactNode }) {
         <NotificationManager />
         <NotificationRouter />
         <RouteErrorBoundary>{children}</RouteErrorBoundary>
+        <PwaPrompts />
       </AuthProvider>
       </TemaProvider>
     </QueryClientProvider>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Camera, Loader2 } from 'lucide-react';
@@ -9,9 +9,10 @@ import { supabase } from '@/lib/supabase';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { moderateAll } from '@/lib/moderation';
 import { sb } from '@/lib/sb';
+import { PageSpinner } from '@/components/shared/PageSpinner';
 
 export default function EditarPerfilPage() {
-  const { user, profile, refreshProfile } = useAuth();
+  const { user, profile, refreshProfile, loading: authLoading } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
@@ -41,7 +42,7 @@ export default function EditarPerfilPage() {
   });
 
   const { data: myInterests } = useQuery({
-    queryKey: ['my_interests'],
+    queryKey: ['my_interests', user?.id],
     queryFn: async () => {
       if (!user) return [];
       const data = await sb(supabase.from('user_interest_links').select('interest_id').eq('user_id', user.id));
@@ -52,8 +53,14 @@ export default function EditarPerfilPage() {
 
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
 
+  // El formulario se carga UNA vez por perfil. Antes el efecto dependía de
+  // [profile] y cualquier refreshProfile() —por ejemplo después de subir la
+  // foto— pisaba lo que el usuario venía escribiendo: cambiabas la bio,
+  // cambiabas la foto, y la bio volvía a la de antes.
+  const formCargadoPara = useRef<string | null>(null);
   useEffect(() => {
-    if (profile) {
+    if (profile && formCargadoPara.current !== profile.id) {
+      formCargadoPara.current = profile.id;
       setForm({
         full_name: profile.full_name || '',
         bio: profile.bio || '',
@@ -67,8 +74,13 @@ export default function EditarPerfilPage() {
     }
   }, [profile]);
 
+  // Lo mismo con los intereses: se toman de la base una sola vez, no en cada refetch.
+  const interesesCargados = useRef(false);
   useEffect(() => {
-    if (myInterests) setSelectedInterests(myInterests);
+    if (myInterests && !interesesCargados.current) {
+      interesesCargados.current = true;
+      setSelectedInterests(myInterests);
+    }
   }, [myInterests]);
 
   const toggleInterest = (id: string) => {
@@ -114,7 +126,10 @@ export default function EditarPerfilPage() {
       const { data: { publicUrl } } = supabase.storage.from('avatars').getPublicUrl(filePath);
       const versionedUrl = `${publicUrl}?v=${Date.now()}`;
 
-      await supabase.from('profiles').update({ avatar_url: versionedUrl }).eq('id', user.id);
+      // Si esto fallaba, la foto quedaba subida pero el perfil seguía
+      // apuntando a la vieja, sin ningún aviso.
+      const { error: avatarErr } = await supabase.from('profiles').update({ avatar_url: versionedUrl }).eq('id', user.id);
+      if (avatarErr) throw avatarErr;
       await refreshProfile();
     } catch (err: any) {
       setError(`Error al subir foto: ${err.message}`);
@@ -147,12 +162,26 @@ export default function EditarPerfilPage() {
 
       if (updateErr) throw updateErr;
 
-      // Sync interests
-      await supabase.from('user_interest_links').delete().eq('user_id', user.id);
-      if (selectedInterests.length) {
-        await supabase.from('user_interest_links').insert(
-          selectedInterests.map(iid => ({ user_id: user.id, interest_id: iid }))
+      // Intereses: se borra sólo lo que se sacó y se agrega sólo lo nuevo.
+      // Antes era "borrar todo + insertar todo" sin mirar errores: si el
+      // insert fallaba, el usuario se quedaba sin intereses y veía "Perfil
+      // actualizado" igual.
+      const antes = new Set(myInterests ?? []);
+      const ahora = new Set(selectedInterests);
+      const quitados = Array.from(antes).filter(iid => !ahora.has(iid));
+      const agregados = Array.from(ahora).filter(iid => !antes.has(iid));
+
+      if (agregados.length) {
+        const { error: insErr } = await supabase.from('user_interest_links').upsert(
+          agregados.map(iid => ({ user_id: user.id, interest_id: iid })),
+          { onConflict: 'user_id,interest_id', ignoreDuplicates: true },
         );
+        if (insErr) throw new Error(`No se pudieron guardar tus intereses: ${insErr.message}`);
+      }
+      if (quitados.length) {
+        const { error: delErr } = await supabase.from('user_interest_links')
+          .delete().eq('user_id', user.id).in('interest_id', quitados);
+        if (delErr) throw new Error(`No se pudieron actualizar tus intereses: ${delErr.message}`);
       }
 
       await refreshProfile();
@@ -169,22 +198,28 @@ export default function EditarPerfilPage() {
 
   const inputClass = "w-full px-4 py-3 rounded-xl border border-line-strong bg-surface focus:border-brand-400 focus:ring-2 focus:ring-brand-100 outline-none transition text-sm";
 
-  if (!user) return null;
+  if (authLoading) return <PageSpinner />;
+  if (!user) return (
+    <div className="max-w-lg mx-auto flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
+      <p className="text-muted mb-3">Iniciá sesión para editar tu perfil</p>
+      <Link href="/login" className="min-h-[44px] inline-flex items-center text-brand-500 font-medium">Iniciar sesión</Link>
+    </div>
+  );
 
   return (
     <div className="max-w-lg mx-auto pb-8">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => router.back()} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button onClick={() => (window.history.length > 1 ? router.back() : router.push('/perfil'))} aria-label="Volver" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <h1 className="text-lg font-display font-bold">✏️ Editar perfil</h1>
       </header>
 
       <form onSubmit={handleSubmit} className="px-4 space-y-4">
-        {error && <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">⚠️ {error}</div>}
-        {success && <div className="bg-green-50 text-green-600 dark:bg-green-500/15 dark:text-green-300 text-sm px-4 py-3 rounded-xl border border-green-100">✅ Perfil actualizado</div>}
+        {error && <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">⚠️ {error}</div>}
+        {success && <div role="status" className="bg-green-50 text-green-600 dark:bg-green-500/15 dark:text-green-300 text-sm px-4 py-3 rounded-xl border border-green-100">✅ Perfil actualizado</div>}
 
         {/* Avatar Upload */}
         <div className="flex flex-col items-center pb-2">
-          <label className="relative cursor-pointer group">
+          <label className="relative cursor-pointer group" aria-label="Cambiar foto de perfil">
             <div className="w-24 h-24 rounded-2xl bg-brand-100 flex items-center justify-center text-3xl font-bold text-brand-600 overflow-hidden shadow-lg">
               {avatarPreview ? (
                 <img src={avatarPreview} alt="avatar" className="w-full h-full object-cover" />
@@ -195,29 +230,29 @@ export default function EditarPerfilPage() {
             <div className="absolute inset-0 rounded-2xl bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
               {uploadingPhoto ? <Loader2 size={24} className="text-white animate-spin" /> : <Camera size={24} className="text-white" />}
             </div>
-            <input type="file" accept="image/*" onChange={handlePhotoChange} className="hidden" />
+            <input type="file" accept="image/*" onChange={handlePhotoChange} disabled={uploadingPhoto} className="sr-only" />
           </label>
-          <p className="text-[0.6rem] text-faint mt-2">{uploadingPhoto ? '📸 Subiendo...' : 'Tocá para cambiar foto'}</p>
+          <p className="text-xs text-faint mt-2" aria-live="polite">{uploadingPhoto ? '📸 Subiendo...' : 'Tocá para cambiar foto'}</p>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-ink-soft mb-1">👤 Nombre</label>
-          <input type="text" value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} className={inputClass} />
+          <label htmlFor="ed-nombre" className="block text-sm font-medium text-ink-soft mb-1">👤 Nombre</label>
+          <input id="ed-nombre" type="text" autoComplete="name" value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} className={inputClass} />
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-ink-soft mb-1">📝 Bio</label>
-          <textarea value={form.bio} onChange={e => setForm({ ...form, bio: e.target.value })} className={inputClass} rows={3} placeholder="Contá algo de vos..." />
+          <label htmlFor="ed-bio" className="block text-sm font-medium text-ink-soft mb-1">📝 Bio</label>
+          <textarea id="ed-bio" value={form.bio} onChange={e => setForm({ ...form, bio: e.target.value })} className={inputClass} rows={3} placeholder="Contá algo de vos..." />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">🎂 Año de nacimiento</label>
-            <input type="number" value={form.birth_year} onChange={e => setForm({ ...form, birth_year: e.target.value })} className={inputClass} placeholder="1995" min="1940" max="2010" />
+            <label htmlFor="ed-nacimiento" className="block text-sm font-medium text-ink-soft mb-1">🎂 Año de nacimiento</label>
+            <input id="ed-nacimiento" type="number" inputMode="numeric" value={form.birth_year} onChange={e => setForm({ ...form, birth_year: e.target.value })} className={inputClass} placeholder="1995" min="1940" max="2010" />
           </div>
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">⚡ Género</label>
-            <select value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })} className={inputClass}>
+            <label htmlFor="ed-genero" className="block text-sm font-medium text-ink-soft mb-1">⚡ Género</label>
+            <select id="ed-genero" value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })} className={inputClass}>
               <option value="">Prefiero no decir</option>
               <option value="male">Masculino</option>
               <option value="female">Femenino</option>
@@ -233,25 +268,26 @@ export default function EditarPerfilPage() {
         </label>
 
         <div>
-          <label className="block text-sm font-medium text-ink-soft mb-1">📍 Zona / barrio</label>
-          <select value={form.zone_id} onChange={e => setForm({ ...form, zone_id: e.target.value })} className={inputClass}>
+          <label htmlFor="ed-zona" className="block text-sm font-medium text-ink-soft mb-1">📍 Zona / barrio</label>
+          <select id="ed-zona" value={form.zone_id} onChange={e => setForm({ ...form, zone_id: e.target.value })} className={inputClass}>
             <option value="">Sin especificar</option>
             {zones?.map((z: any) => <option key={z.id} value={z.id}>{z.name}</option>)}
           </select>
         </div>
 
         <div>
-          <label className="block text-sm font-medium text-ink-soft mb-1">💬 Sobre mis intereses</label>
-          <input type="text" value={form.interests_text} onChange={e => setForm({ ...form, interests_text: e.target.value })} className={inputClass} placeholder="Me gusta el fútbol, las birras y el trekking" />
+          <label htmlFor="ed-intereses-texto" className="block text-sm font-medium text-ink-soft mb-1">💬 Sobre mis intereses</label>
+          <input id="ed-intereses-texto" type="text" value={form.interests_text} onChange={e => setForm({ ...form, interests_text: e.target.value })} className={inputClass} placeholder="Me gusta el fútbol, las birras y el trekking" />
         </div>
 
         {/* Interests selector */}
-        <div>
-          <label className="block text-sm font-medium text-ink-soft mb-2">🎯 Intereses</label>
+        <div role="group" aria-labelledby="ed-intereses">
+          <p id="ed-intereses" className="block text-sm font-medium text-ink-soft mb-2">🎯 Intereses</p>
           <div className="flex flex-wrap gap-2">
             {allInterests?.map((i: any) => (
               <button key={i.id} type="button" onClick={() => toggleInterest(i.id)}
-                className={`text-xs px-3 py-1.5 rounded-full border transition ${
+                aria-pressed={selectedInterests.includes(i.id)}
+                className={`text-xs px-3 py-2.5 min-h-[36px] rounded-full border transition ${
                   selectedInterests.includes(i.id) ? 'bg-brand-500 text-white border-brand-500' : 'bg-surface text-muted border-line-strong'
                 }`}>
                 {i.icon} {i.name}
@@ -260,24 +296,21 @@ export default function EditarPerfilPage() {
           </div>
         </div>
 
-        {/* Verification */}
-        <div className="bg-blue-50 rounded-2xl p-4 border border-blue-100">
-          <h3 className="font-bold text-sm mb-1">✅ Verificación de identidad</h3>
-          <p className="text-xs text-muted mb-3">Verificar tu cuenta genera más confianza en la comunidad</p>
-          {(profile as any)?.is_verified ? (
-            <div className="bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300 px-3 py-2 rounded-xl text-sm font-medium text-center">✅ Tu cuenta está verificada</div>
-          ) : (profile as any)?.verification_requested_at ? (
-            <div className="bg-yellow-50 text-yellow-700 dark:bg-yellow-500/15 dark:text-yellow-300 px-3 py-2 rounded-xl text-sm font-medium text-center">⏳ Verificación en revisión</div>
-          ) : (
-            <button type="button" onClick={async () => {
-              await supabase.from('profiles').update({ verification_requested_at: new Date().toISOString() }).eq('id', user!.id);
-              refreshProfile();
-            }}
-              className="w-full py-2.5 bg-blue-500 text-white font-medium rounded-xl text-sm active:scale-95 transition">
-              🪪 Solicitar verificación
-            </button>
-          )}
-        </div>
+        {/* La verificación de identidad manual ("Solicitar verificación")
+            se sacó del producto: la insignia ahora viene con Pintó Plus. */}
+        {profile?.is_verified ? (
+          <div className="bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300 px-4 py-3 rounded-2xl text-sm font-medium border border-green-100 dark:border-green-500/20">
+            ✅ Verificado — sos Pintó Plus
+          </div>
+        ) : (
+          <Link
+            href="/plus/"
+            className="flex items-center justify-between gap-3 px-4 py-3 min-h-[44px] rounded-2xl border border-brand-200 bg-brand-50 text-brand-600 text-sm font-medium"
+          >
+            <span>✨ Conseguí la insignia de verificado con Pintó Plus</span>
+            <span aria-hidden>→</span>
+          </Link>
+        )}
 
         <button type="submit" disabled={loading}
           className="w-full py-3 bg-brand-500 text-white font-semibold rounded-xl disabled:opacity-50 shadow-md shadow-brand-500/20 active:scale-[0.98] transition">

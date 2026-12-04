@@ -487,12 +487,12 @@ export interface BusinessLimits {
   featured: { used: number; max: number | null };
   can_create: boolean;
   max_tiers: number;
-  /** Desde 020: cuánto falta para que el negocio se verifique solo. */
+  /** Desde 024: tope de productos del catálogo (null = sin tope, plan pago). */
+  products?: { used: number; max: number | null };
+  /** Desde 024: verificado = tiene un plan pago vigente. */
   verification: {
     verified: boolean;
-    people_so_far: number;
-    people_needed: number;
-    people_missing: number;
+    via: 'plan';
   };
 }
 

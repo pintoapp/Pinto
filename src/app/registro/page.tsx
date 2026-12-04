@@ -1,10 +1,12 @@
 'use client';
 
 import { useState } from 'react';
+import { consumirVolver } from '@/lib/cart';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth';
-import { Eye, EyeOff, ArrowLeft, User, Store } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { Eye, EyeOff, ArrowLeft, User, Store, MailCheck } from 'lucide-react';
 import type { UserRole } from '@/types/database';
 
 export default function RegisterPage() {
@@ -18,6 +20,7 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [pendingConfirmation, setPendingConfirmation] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,7 +37,15 @@ export default function RegisterPage() {
     setError('');
     try {
       await signUp(email, password, fullName, role);
-      router.push(role === 'business' ? '/negocio/nuevo' : '/');
+      // Con la confirmación de email activada, signUp no abre sesión: antes
+      // se navegaba igual al inicio y el usuario quedaba como invitado sin
+      // saber que tenía que abrir un mail.
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) {
+        setPendingConfirmation(true);
+        return;
+      }
+      router.push(role === 'business' ? '/negocio/nuevo' : consumirVolver());
     } catch (err: any) {
       setError(err.message || 'Error al registrarse');
     } finally {
@@ -42,9 +53,47 @@ export default function RegisterPage() {
     }
   };
 
+  const volver = () => (window.history.length > 1 ? router.back() : router.push('/'));
+
+  if (pendingConfirmation) {
+    return (
+      <div className="min-h-screen flex flex-col justify-center px-6 py-8">
+        <div className="max-w-sm mx-auto w-full text-center" role="status">
+          <div className="w-16 h-16 bg-brand-50 rounded-full flex items-center justify-center mx-auto mb-6">
+            <MailCheck className="text-brand-500" size={28} />
+          </div>
+          <h1 className="text-2xl font-display font-bold text-ink mb-2">Te mandamos un mail para confirmar tu cuenta</h1>
+          <p className="text-muted mb-1">Lo enviamos a <span className="font-medium text-ink-soft break-all">{email}</span>.</p>
+          <p className="text-sm text-faint mb-6">
+            Abrí el link del mail y después iniciá sesión. Si no lo ves, revisá la carpeta de spam.
+          </p>
+          <Link
+            href="/login"
+            className="block w-full min-h-[44px] py-3 bg-brand-500 text-white font-semibold rounded-xl"
+          >
+            Ir a iniciar sesión
+          </Link>
+          <button
+            type="button"
+            onClick={() => setPendingConfirmation(false)}
+            className="mt-3 min-h-[44px] text-sm text-muted font-medium"
+          >
+            Me equivoqué de mail
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col justify-center px-6 py-8">
-      <button onClick={() => router.back()} className="absolute top-6 left-4 p-2 text-faint"><ArrowLeft size={22} /></button>
+      {/* top con el recorte del notch: en la PWA instalada quedaba debajo de la isla. */}
+      <button
+        onClick={volver}
+        aria-label="Volver"
+        className="absolute left-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"
+        style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
+      ><ArrowLeft size={22} /></button>
 
       <div className="max-w-sm mx-auto w-full">
         <div className="text-center mb-6">
@@ -56,6 +105,7 @@ export default function RegisterPage() {
         <div className="grid grid-cols-2 gap-3 mb-6">
           <button
             type="button"
+            aria-pressed={role === 'user'}
             onClick={() => setRole('user')}
             className={`flex flex-col items-center gap-1.5 p-4 rounded-2xl border-2 transition-all ${
               role === 'user' ? 'border-brand-500 bg-brand-50 shadow-md shadow-brand-500/10' : 'border-line-strong bg-surface'
@@ -67,6 +117,7 @@ export default function RegisterPage() {
           </button>
           <button
             type="button"
+            aria-pressed={role === 'business'}
             onClick={() => setRole('business')}
             className={`flex flex-col items-center gap-1.5 p-4 rounded-2xl border-2 transition-all ${
               role === 'business' ? 'border-accent-500 bg-accent-50 shadow-md shadow-accent-500/10' : 'border-line-strong bg-surface'
@@ -80,12 +131,14 @@ export default function RegisterPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">{error}</div>
+            <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">{error}</div>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Nombre completo</label>
+            <label htmlFor="reg-nombre" className="block text-sm font-medium text-ink-soft mb-1">Nombre completo</label>
             <input
+              id="reg-nombre"
+              autoComplete="name"
               type="text"
               value={fullName}
               onChange={e => setFullName(e.target.value)}
@@ -95,8 +148,10 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Email</label>
+            <label htmlFor="reg-email" className="block text-sm font-medium text-ink-soft mb-1">Email</label>
             <input
+              id="reg-email"
+              inputMode="email"
               type="email"
               value={email}
               onChange={e => setEmail(e.target.value)}
@@ -107,16 +162,24 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Contraseña</label>
+            <label htmlFor="reg-clave" className="block text-sm font-medium text-ink-soft mb-1">Contraseña</label>
             <div className="relative">
               <input
+                id="reg-clave"
+                autoComplete="new-password"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl border border-line-strong bg-surface focus:border-brand-400 focus:ring-2 focus:ring-brand-100 outline-none transition text-sm pr-12"
                 placeholder="Mínimo 6 caracteres"
               />
-              <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-3 text-faint">
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                aria-pressed={showPassword}
+                className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"
+              >
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
@@ -153,7 +216,7 @@ export default function RegisterPage() {
 
         <p className="text-center text-sm text-muted mt-6">
           ¿Ya tenés cuenta?{' '}
-          <Link href="/login" className="text-brand-500 font-medium">Iniciá sesión</Link>
+          <Link href="/login" className="text-brand-500 font-medium inline-block py-3 -my-3">Iniciá sesión</Link>
         </p>
       </div>
     </div>

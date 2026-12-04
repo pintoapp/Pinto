@@ -9,6 +9,10 @@ import { SkeletonLista } from '@/components/shared/Skeleton';
 import { tap } from '@/lib/haptics';
 import { safeRoute } from '@/lib/pushNotifications';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
+import { PageSpinner } from '@/components/shared/PageSpinner';
+import { PushCard } from '@/components/pwa/PushCard';
+import { useAuth } from '@/lib/auth';
+import Link from 'next/link';
 
 /**
  * Bandeja de avisos.
@@ -35,6 +39,9 @@ function iconoDe(a: Aviso): string {
   const r = a.route ?? '';
   if (r.includes('/chat')) return '💬';
   if (r.includes('/mensajes')) return '✉️';
+  if (r.includes('/pedidos')) return '🛍️';
+  if (r.includes('/local')) return '🏪';
+  if (r.includes('/plus')) return '⭐';
   if (r.includes('/planes')) return '🤝';
   if (r.includes('/reservas')) return '🎟️';
   if (r.includes('/fidelidad')) return '⭐';
@@ -43,6 +50,7 @@ function iconoDe(a: Aviso): string {
 
 export default function AvisosPage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const { data, isLoading, error, refetch, isFetching, fetchNextPage, hasNextPage, isFetchingNextPage } = useAvisos();
   const markRead = useMarkRead();
 
@@ -71,6 +79,18 @@ export default function AvisosPage() {
     if (destino) router.push(destino);
   };
 
+  // Sin sesión la consulta queda deshabilitada (isLoading = false) y la
+  // pantalla decía "Todavía no hay avisos" mientras la sesión cargaba.
+  if (authLoading) return <PageSpinner />;
+
+  if (!user) return (
+    <div className="max-w-lg mx-auto flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
+      <Bell size={48} className="text-gray-200 mb-4" />
+      <p className="text-muted mb-3">Iniciá sesión para ver tus avisos</p>
+      <Link href="/login" className="min-h-[44px] inline-flex items-center text-brand-500 font-medium">Iniciar sesión</Link>
+    </div>
+  );
+
   return (
     <PullToRefresh onRefresh={() => refetch()}>
     <div className="max-w-lg mx-auto pb-6">
@@ -90,6 +110,8 @@ export default function AvisosPage() {
       </header>
 
       <div className="px-4">
+        {/* Sin push, esta bandeja es lo único que hay: se ofrece activarlos acá arriba. */}
+        <div className="mb-3 empty:hidden"><PushCard compact /></div>
         <QueryState
           isLoading={isLoading}
           error={error}
@@ -124,7 +146,7 @@ export default function AvisosPage() {
                   <p className="text-[0.65rem] text-faint mt-1">{cuandoFue(a.created_at)}</p>
                 </div>
                 {/* El punto es más legible de un vistazo que un cambio de peso tipográfico */}
-                {!a.read_at && <span className="w-2 h-2 rounded-full bg-brand-500 shrink-0 mt-1.5" />}
+                {!a.read_at && <span aria-label="Sin leer" className="w-2 h-2 rounded-full bg-brand-500 shrink-0 mt-1.5" />}
                 {a.route && <ChevronRight size={15} className="text-faint shrink-0 mt-1" />}
               </button>
             ))}

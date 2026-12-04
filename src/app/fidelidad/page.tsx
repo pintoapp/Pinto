@@ -2,6 +2,7 @@
 
 import { ArrowLeft, Gift } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery } from '@tanstack/react-query';
@@ -10,10 +11,10 @@ import { PageSpinner } from '@/components/shared/PageSpinner';
 
 export default function MiFidelidadPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
 
   const { data: stamps, isLoading, error: queryError, refetch, isFetching } = useQuery({
-    queryKey: ['my_loyalty_stamps'],
+    queryKey: ['my_loyalty_stamps', user?.id],
     queryFn: async () => {
       const data = await sb(supabase.from('loyalty_stamps')
         .select('*, card:loyalty_cards(*, business:businesses(name, logo_url))')
@@ -27,7 +28,7 @@ export default function MiFidelidadPage() {
   return (
     <div className="max-w-lg mx-auto pb-8">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => router.back()} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button onClick={() => (window.history.length > 1 ? router.back() : router.push('/perfil'))} aria-label="Volver" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <div>
           <h1 className="text-lg font-display font-bold">🎯 Mis Tarjetas</h1>
           <p className="text-xs text-muted">Tu progreso de fidelidad</p>
@@ -35,8 +36,15 @@ export default function MiFidelidadPage() {
       </header>
 
       <div className="px-4 space-y-3">
-        {isLoading ? (
-          <PageSpinner fullScreen={false} />
+        {/* Sin usuario la consulta está deshabilitada e isLoading es false:
+            se mostraba "No tenés tarjetas" mientras cargaba la sesión. */}
+        {authLoading || isLoading ? (
+          <PageSpinner fullScreen={false} onRetry={() => void refetch()} />
+        ) : !user ? (
+          <div className="text-center py-16 text-faint">
+            <p className="mb-3">Iniciá sesión para ver tus tarjetas</p>
+            <Link href="/login" className="min-h-[44px] inline-flex items-center text-brand-500 font-medium">Iniciar sesión</Link>
+          </div>
         ) : queryError ? (
           <div className="text-center py-16 px-6">
             <p className="text-4xl mb-3">😕</p>

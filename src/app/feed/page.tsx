@@ -8,6 +8,7 @@ import { useBlockedIds, filterBlocked } from '@/lib/blocks';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { SkeletonLista } from '@/components/shared/Skeleton';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
+import { useAuth } from '@/lib/auth';
 
 // `joined_plan` se saco a proposito (ver 017_privacidad_social.sql): sumarse
 // a un plan no es un acto publico y se publicaba con nombre y titulo para
@@ -35,6 +36,7 @@ const FEED_PAGE = 20;
 
 export default function FeedPage() {
   const { blockedSet } = useBlockedIds();
+  const { user, loading: authLoading } = useAuth();
 
   /**
    * Feed paginado por cursor.
@@ -53,7 +55,9 @@ export default function FeedPage() {
     data, isLoading, error, refetch, isFetching,
     fetchNextPage, hasNextPage, isFetchingNextPage,
   } = useInfiniteQuery({
-    queryKey: ['activity_feed'],
+    // Con el id: la RLS filtra por usuario, y sin él un cambio de cuenta
+    // mostraba el feed cacheado de la anterior.
+    queryKey: ['activity_feed', user?.id],
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }) => {
       let q = supabase
@@ -72,10 +76,32 @@ export default function FeedPage() {
     getNextPageParam: (ultima) =>
       ultima.length < FEED_PAGE ? undefined : (ultima[ultima.length - 1] as { created_at: string }).created_at,
     staleTime: 30_000,
+    // activity_feed sólo se lee con sesión (RLS): sin usuario la consulta
+    // devolvía vacío y un invitado veía "Todavía no pasó nada".
+    enabled: !!user,
   });
 
   // La actividad de personas bloqueadas no aparece en el feed
   const visibleFeed = filterBlocked<any>(data?.pages.flat(), blockedSet, item => item.actor_id);
+
+  if (authLoading) return <PageSpinner />;
+
+  if (!user) return (
+    <div className="max-w-lg mx-auto flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
+      <p className="text-5xl mb-4">📣</p>
+      <p className="font-semibold text-ink">La actividad de la comunidad es para quienes tienen cuenta</p>
+      <p className="text-sm text-muted mt-1">Entrá para ver qué planes está armando la gente de Catamarca.</p>
+      <Link
+        href="/login"
+        className="mt-5 inline-flex items-center justify-center min-h-[48px] px-6 py-3 bg-brand-500 text-white font-bold rounded-2xl text-sm active:scale-95 transition"
+      >
+        Iniciar sesión
+      </Link>
+      <Link href="/registro" className="mt-2 min-h-[44px] inline-flex items-center text-sm font-medium text-brand-500">
+        Crear cuenta
+      </Link>
+    </div>
+  );
 
   return (
     <PullToRefresh onRefresh={() => refetch()}>
@@ -90,7 +116,7 @@ export default function FeedPage() {
           onClick={() => void refetch()}
           disabled={isFetching}
           aria-label="Actualizar"
-          className="p-2 -mr-1 text-faint disabled:opacity-40"
+          className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center text-faint disabled:opacity-40"
         >
           <RefreshCw size={17} className={isFetching ? 'animate-spin' : ''} />
         </button>
@@ -130,11 +156,9 @@ export default function FeedPage() {
         ) : (
           visibleFeed.map((item: any) => {
             const action = ACTION_LABELS[item.action] || { emoji: '📋', text: () => item.action };
-            return (
-              <Link key={item.id}
-                href={item.target_type === 'plan' ? `/planes/detalle?id=${item.target_id}` : '#'}
-                className="flex items-center gap-3 p-3 bg-surface rounded-xl border border-line shadow-sm">
-                <span className="text-xl">{action.emoji}</span>
+            const contenido = (
+              <>
+                <span className="text-xl" aria-hidden>{action.emoji}</span>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm">
                     <span className="font-semibold">{item.actor?.full_name}</span>{' '}
@@ -144,8 +168,18 @@ export default function FeedPage() {
                     <Clock size={10} /> {timeAgo(item.created_at)}
                   </p>
                 </div>
+              </>
+            );
+            const clase = 'flex items-center gap-3 p-3 min-h-[44px] bg-surface rounded-xl border border-line shadow-sm';
+            // Sólo los planes tienen pantalla propia. Antes el resto era un
+            // <Link href="#"> que no llevaba a ningún lado (y con chevron).
+            return item.target_type === 'plan' && item.target_id ? (
+              <Link key={item.id} href={`/planes/detalle?id=${item.target_id}`} className={clase}>
+                {contenido}
                 <ChevronRight size={14} className="text-faint shrink-0" />
               </Link>
+            ) : (
+              <div key={item.id} className={clase}>{contenido}</div>
             );
           })
         )}
@@ -154,7 +188,7 @@ export default function FeedPage() {
           <button
             onClick={() => void fetchNextPage()}
             disabled={isFetchingNextPage}
-            className="w-full py-3 text-sm font-medium text-muted bg-surface border border-line rounded-xl disabled:opacity-50"
+            className="w-full py-3 min-h-[44px] text-sm font-medium text-muted bg-surface border border-line rounded-xl disabled:opacity-50"
           >
             {isFetchingNextPage ? 'Cargando...' : 'Ver más actividad'}
           </button>

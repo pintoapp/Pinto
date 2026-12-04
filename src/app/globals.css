@@ -122,3 +122,33 @@ body.keyboard-open .bottom-nav { display: none; }
   animation: spin 0.6s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/*
+  Movimiento reducido: el que lo pide en el sistema no ve animaciones.
+  Las transiciones entre pantallas (View Transitions) también se apagan.
+*/
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Transición suave entre pantallas en Chrome (View Transitions API). */
+@view-transition { navigation: auto; }
+::view-transition-old(root) { animation: 120ms ease-out both fade-out-vt; }
+::view-transition-new(root) { animation: 180ms ease-out both fade-in-vt; }
+@keyframes fade-out-vt { to { opacity: 0; } }
+@keyframes fade-in-vt { from { opacity: 0; transform: translateY(6px); } }
+
+/* Instalada: sin rebote del navegador ni selección accidental al mantener apretado. */
+@media (display-mode: standalone) {
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  input, textarea, [contenteditable], p, .selectable { -webkit-user-select: text; user-select: text; }
+}
+
+/* iOS hace zoom al enfocar un campo con letra de menos de 16 px. */
+@supports (-webkit-touch-callout: none) {
+  input, textarea, select { font-size: max(16px, 1em); }
+}

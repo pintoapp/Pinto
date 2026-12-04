@@ -25,7 +25,7 @@ function CampaignDetailInner() {
   const searchParams = useSearchParams();
   const id = searchParams.get('id');
   const router = useRouter();
-  const { user, role } = useAuth();
+  const { user, role, loading: authLoading } = useAuth();
   const queryClient = useQueryClient();
   const [partySize, setPartySize] = useState(1);
   const { data: tiers } = useCampaignTiers(id);
@@ -34,7 +34,7 @@ function CampaignDetailInner() {
   const [msgError, setMsgError] = useState('');
   const [msgSent, setMsgSent] = useState(false);
 
-  const { data: campaign, isLoading } = useQuery({
+  const { data: campaign, isLoading, error: campaignError, refetch, isFetching } = useQuery({
     queryKey: ['campaign', id],
     queryFn: async () => {
       if (!id) return null;
@@ -45,12 +45,15 @@ function CampaignDetailInner() {
         .single());
 
       if (data && user) {
-        supabase.from('analytics_events').insert({
+        // El builder de Supabase es perezoso: sin await ni .then() la
+        // petición no sale nunca. Se dispara sin esperar (la vista no tiene
+        // que demorarse por una métrica) y si falla, no pasa nada.
+        void supabase.from('analytics_events').insert({
           event_type: 'campaign_view',
           user_id: user.id,
           campaign_id: id,
           business_id: data.business_id,
-        });
+        }).then(() => undefined, () => undefined);
       }
       return data as (Campaign & { business: any }) | null;
     },
@@ -58,7 +61,7 @@ function CampaignDetailInner() {
   });
 
   const { data: isFavorited } = useQuery({
-    queryKey: ['favorite', 'campaign', id],
+    queryKey: ['favorite', 'campaign', id, user?.id],
     queryFn: async () => {
       if (!user || !id) return false;
       const data = await sb(supabase.from('favorites').select('id').eq('user_id', user.id).eq('campaign_id', id).maybeSingle());
@@ -68,7 +71,7 @@ function CampaignDetailInner() {
   });
 
   const { data: myReservation } = useQuery({
-    queryKey: ['my_reservation', id],
+    queryKey: ['my_reservation', id, user?.id],
     queryFn: async () => {
       if (!user || !id) return null;
       const data = await sb(supabase.from('reservations').select('*').eq('campaign_id', id).eq('user_id', user.id).eq('status', 'confirmed').maybeSingle());
@@ -80,13 +83,16 @@ function CampaignDetailInner() {
   const toggleFavorite = useMutation({
     mutationFn: async () => {
       if (!user) { router.push('/login'); return; }
-      if (isFavorited) {
-        await supabase.from('favorites').delete().eq('user_id', user.id).eq('campaign_id', id);
-      } else {
-        await supabase.from('favorites').insert({ user_id: user.id, campaign_id: id });
-      }
+      // Los errores se ignoraban: el corazón no cambiaba y nadie decía por qué.
+      const { error } = isFavorited
+        ? await supabase.from('favorites').delete().eq('user_id', user.id).eq('campaign_id', id)
+        : await supabase.from('favorites').insert({ user_id: user.id, campaign_id: id });
+      if (error) throw error;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['favorite', 'campaign', id] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['favorite', 'campaign', id] });
+      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
+    },
   });
 
   const reserve = useMutation({
@@ -94,23 +100,51 @@ function CampaignDetailInner() {
       if (!user) { router.push('/login'); return; }
       const { error } = await supabase.from('reservations').insert({ campaign_id: id, user_id: user.id, party_size: partySize });
       if (error) throw error;
-      await supabase.from('analytics_events').insert({ event_type: 'reservation_created', user_id: user.id, campaign_id: id, business_id: campaign?.business_id });
+      void supabase.from('analytics_events')
+        .insert({ event_type: 'reservation_created', user_id: user.id, campaign_id: id, business_id: campaign?.business_id })
+        .then(() => undefined, () => undefined);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['my_reservation', id] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['my_reservation', id] });
+      void queryClient.invalidateQueries({ queryKey: ['my_reservations'] });
+    },
   });
 
   const cancelReservation = useMutation({
     mutationFn: async () => {
       if (!myReservation) return;
-      await supabase.from('reservations').update({ status: 'cancelled' }).eq('id', myReservation.id);
-      await supabase.from('analytics_events').insert({ event_type: 'reservation_cancelled', user_id: user!.id, campaign_id: id });
+      const { error } = await supabase.from('reservations').update({ status: 'cancelled' }).eq('id', myReservation.id);
+      if (error) throw error;
+      void supabase.from('analytics_events')
+        .insert({ event_type: 'reservation_cancelled', user_id: user!.id, campaign_id: id })
+        .then(() => undefined, () => undefined);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['my_reservation', id] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['my_reservation', id] });
+      void queryClient.invalidateQueries({ queryKey: ['my_reservations'] });
+    },
   });
+
+  const errorAccion =
+    (reserve.error ?? cancelReservation.error ?? toggleFavorite.error) as Error | null;
 
   // Ver la nota en planes/detalle: sin el id, la query queda deshabilitada
   // y `!id || isLoading` dejaba el spinner girando indefinidamente.
-  if (isLoading) return <PageSpinner />;
+  if (isLoading || (authLoading && !!id)) return <PageSpinner onRetry={() => void refetch()} />;
+
+  // Un fallo de red o de permisos no es "no existe": se dice y se ofrece reintentar.
+  if (campaignError) return (
+    <div className="flex flex-col items-center justify-center min-h-[70vh] text-faint px-6 text-center">
+      <p className="text-4xl mb-3">😕</p>
+      <p className="text-ink-soft font-medium">No se pudo cargar la promo</p>
+      <p className="text-xs mt-1 break-words">{campaignError instanceof Error ? campaignError.message : 'Algo salió mal'}</p>
+      <button onClick={() => void refetch()} disabled={isFetching}
+        className="mt-4 min-h-[44px] px-5 py-2.5 bg-brand-500 text-white rounded-xl font-medium text-sm disabled:opacity-50">
+        {isFetching ? 'Reintentando...' : 'Reintentar'}
+      </button>
+      <button onClick={() => router.push('/')} className="mt-2 min-h-[44px] text-brand-500 font-medium">Volver</button>
+    </div>
+  );
 
   if (!id || !campaign) return (
     <div className="flex flex-col items-center justify-center min-h-screen text-faint px-6 text-center">
@@ -124,11 +158,21 @@ function CampaignDetailInner() {
   const endDate = new Date(campaign.ends_at);
 
   return (
-    <div className="max-w-lg mx-auto pb-24">
-      <div className="sticky top-0 z-10 flex items-center justify-between px-4 py-3 glass">
-        <button onClick={() => router.back()} className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
+    <div className="max-w-lg mx-auto pb-32">
+      {/* top = recorte del notch (ver perfil/ver): con top-0 el header se
+          pegaba debajo de la barra de estado al scrollear en la PWA. */}
+      <div className="sticky z-10 flex items-center justify-between px-4 py-3 glass" style={{ top: 'var(--sat, 0px)' }}>
+        <button
+          onClick={() => (window.history.length > 1 ? router.back() : router.push('/'))}
+          aria-label="Volver"
+          className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
         <div className="flex gap-2">
-          <button onClick={() => toggleFavorite.mutate()} className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center">
+          <button
+            onClick={() => toggleFavorite.mutate()}
+            disabled={toggleFavorite.isPending}
+            aria-label={isFavorited ? 'Quitar de favoritos' : 'Agregar a favoritos'}
+            aria-pressed={!!isFavorited}
+            className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center">
             <Heart size={20} className={isFavorited ? 'fill-red-500 text-red-500' : 'text-muted'} />
           </button>
         </div>
@@ -186,7 +230,7 @@ function CampaignDetailInner() {
 
         {campaign.business && (
           <button
-            onClick={() => router.push(`/negocio/detalle?slug=${campaign.business.slug}`)}
+            onClick={() => router.push(`/local?slug=${campaign.business.slug}`)}
             className="w-full flex items-center gap-3 p-3 bg-surface border border-line rounded-xl shadow-sm"
           >
             <div className="w-10 h-10 rounded-xl bg-accent-50 flex items-center justify-center text-accent-500"><Store size={18} /></div>
@@ -217,7 +261,7 @@ function CampaignDetailInner() {
               <div className="bg-surface rounded-2xl border border-line shadow-lg p-4 space-y-3">
                 <p className="text-sm font-bold">💬 Mensaje para {campaign.business.name}</p>
                 {msgError && <p className="text-xs text-red-500">{msgError}</p>}
-                <textarea value={msgText} onChange={e => { setMsgText(e.target.value); setMsgError(''); }}
+                <textarea aria-label="Tu consulta para el negocio" value={msgText} onChange={e => { setMsgText(e.target.value); setMsgError(''); }}
                   placeholder="Ej: ¿Hasta qué hora es válida la promo? ¿Puedo ir con niños?"
                   className="w-full px-3 py-2.5 rounded-xl border border-line-strong text-sm focus:border-brand-400 outline-none resize-none" rows={3} />
                 <div className="flex gap-2">
@@ -251,15 +295,34 @@ function CampaignDetailInner() {
         )}
       </div>
 
-      <div className="fixed bottom-16 inset-x-0 p-4 glass border-t border-line">
+      {/* La barra se apoya arriba del BottomNav (4rem) más el recorte del
+          home indicator del iPhone: con bottom-16 a secas quedaba tapada. */}
+      <div
+        className="fixed inset-x-0 z-40 p-4 glass border-t border-line"
+        style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom))' }}
+      >
         <div className="max-w-lg mx-auto">
+          {errorAccion && (
+            <p role="alert" className="text-xs text-red-500 text-center mb-2">
+              {errorAccion.message || 'No se pudo completar. Probá de nuevo.'}
+            </p>
+          )}
           {myReservation ? (
-            <div className="flex items-center gap-3">
-              <div className="flex-1 bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300 px-4 py-3 rounded-xl text-center">
+            <div className="flex items-center gap-2">
+              <Link
+                href={`/reservas/qr?id=${myReservation.id}`}
+                className="flex-1 bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300 px-3 py-3 rounded-xl text-center min-h-[44px]"
+              >
                 <CalendarCheck size={16} className="inline mr-1" />
-                <span className="text-sm font-medium">Reserva confirmada ({myReservation.party_size} pers.)</span>
-              </div>
-              <button onClick={() => cancelReservation.mutate()} className="text-sm text-red-500 font-medium px-3 py-3">Cancelar</button>
+                <span className="text-sm font-medium">Reservado ({myReservation.party_size} pers.) · Ver mi QR</span>
+              </Link>
+              <button
+                onClick={() => { if (window.confirm('¿Cancelar tu reserva?')) cancelReservation.mutate(); }}
+                disabled={cancelReservation.isPending}
+                className="text-sm text-red-500 font-medium px-3 py-3 min-h-[44px] disabled:opacity-50"
+              >
+                {cancelReservation.isPending ? 'Cancelando...' : 'Cancelar'}
+              </button>
             </div>
           ) : campaign.requires_reservation && role !== 'business' ? (
             <div className="flex items-center gap-3">
@@ -268,12 +331,12 @@ function CampaignDetailInner() {
                   determina qué beneficio se desbloquea. */}
               {((tiers?.length ?? 0) > 1 || (campaign.min_group_size ?? 0) > 1) && (
                 <div className="flex items-center bg-subtle rounded-xl">
-                  <button onClick={() => setPartySize(Math.max(1, partySize - 1))} className="px-3 py-2 text-lg">-</button>
-                  <span className="px-2 text-sm font-medium">{partySize}</span>
-                  <button onClick={() => setPartySize(partySize + 1)} className="px-3 py-2 text-lg">+</button>
+                  <button onClick={() => setPartySize(Math.max(1, partySize - 1))} aria-label="Una persona menos" className="min-w-[44px] min-h-[44px] text-lg">-</button>
+                  <span className="px-2 text-sm font-medium" aria-live="polite">{partySize}</span>
+                  <button onClick={() => setPartySize(partySize + 1)} aria-label="Una persona más" className="min-w-[44px] min-h-[44px] text-lg">+</button>
                 </div>
               )}
-              <button onClick={() => reserve.mutate()} disabled={reserve.isPending}
+              <button onClick={() => reserve.mutate()} disabled={reserve.isPending || authLoading}
                 className="flex-1 py-3 bg-brand-500 text-white font-semibold rounded-xl hover:bg-brand-600 disabled:opacity-50 transition shadow-md shadow-brand-500/20">
                 {reserve.isPending ? 'Reservando...' : '¡Me sumo! 🙋'}
               </button>
@@ -293,22 +356,19 @@ function CampaignPlans({ campaignId }: { campaignId: string }) {
   const { user, role } = useAuth();
   const router = useRouter();
 
-  const { data: plans, isLoading } = useQuery({
+  // Antes cualquier error se tragaba y se mostraba "Nadie armó un plan
+  // todavía". Ahora se propaga (sb) y se ofrece reintentar.
+  const { data: plans, isLoading, error, refetch } = useQuery({
     queryKey: ['campaign_plans', campaignId],
     queryFn: async () => {
-      try {
-        const { data, error } = await supabase.from('social_plans')
-          .select('*, creator:profiles!creator_id(full_name)')
-          .eq('campaign_id', campaignId).eq('status', 'open').eq('visibility', 'public')
-          .order('plan_date');
-        if (error) return [];
-        return data ?? [];
-      } catch {
-        return [];
-      }
+      const data = await sb(supabase.from('social_plans')
+        .select('*, creator:profiles!creator_id(full_name)')
+        .eq('campaign_id', campaignId).eq('status', 'open').eq('visibility', 'public')
+        .order('plan_date')
+        .limit(20));
+      return data ?? [];
     },
     enabled: !!campaignId,
-    retry: false,
   });
 
   return (
@@ -318,7 +378,7 @@ function CampaignPlans({ campaignId }: { campaignId: string }) {
         {role !== 'business' && (
           <button
             onClick={() => user ? router.push(`/planes/crear?campaign=${campaignId}`) : router.push('/login')}
-            className="flex items-center gap-1 text-xs font-medium text-brand-500 bg-brand-50 px-3 py-1.5 rounded-full"
+            className="flex items-center gap-1 text-xs font-medium text-brand-500 bg-brand-50 px-3 py-2.5 min-h-[36px] rounded-full"
           >
             <UserPlus size={12} /> Armar plan
           </button>
@@ -327,6 +387,11 @@ function CampaignPlans({ campaignId }: { campaignId: string }) {
 
       {isLoading ? (
         <div className="flex justify-center py-6 text-accent-400"><div className="spinner-sm" /></div>
+      ) : error ? (
+        <div className="text-center py-4">
+          <p className="text-xs text-faint">No se pudieron cargar los planes.</p>
+          <button onClick={() => void refetch()} className="mt-1 min-h-[44px] text-xs font-medium text-brand-500">Reintentar</button>
+        </div>
       ) : !plans?.length ? (
         <p className="text-xs text-faint text-center py-4">Nadie armó un plan todavía.</p>
       ) : (

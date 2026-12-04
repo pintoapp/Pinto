@@ -29,26 +29,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
 const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
- * Detecta la app nativa sin importar @capacitor/core, para no arrastrar el
- * runtime de Capacitor al prerender del export estático. Capacitor inyecta
- * window.Capacitor antes del bundle de la app; si por lo que sea todavía no
- * está, devuelve false y se mantiene el comportamiento anterior.
- */
-function isNativeApp(): boolean {
-  if (typeof window === 'undefined') return false;
-
-  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
-  if (cap?.isNativePlatform?.() === true) return true;
-
-  // Respaldo por si window.Capacitor todavía no está inyectado cuando se
-  // evalúa este módulo. Capacitor sirve la app desde "https://localhost"
-  // sin puerto (androidScheme: 'https'); `next dev` usa http y con puerto.
-  const { protocol, hostname, port } = window.location;
-  return protocol === 'https:' && hostname === 'localhost' && port === '';
-}
-
-/**
- * Lock en memoria para la sesión de auth, solo en la app nativa.
+ * Lock en memoria para la sesión de auth.
  *
  * supabase-js serializa TODA operación que necesite el token detrás de un
  * lock. En navegador usa navigator.locks y, en varias rutas internas, lo
@@ -61,9 +42,8 @@ function isNativeApp(): boolean {
  * El timeout de fetch no alcanza para esto: la petición HTTP ni siquiera
  * llega a empezar.
  *
- * En un WebView de Capacitor hay un unico contexto de ejecución, así que el
- * lock entre pestañas no protege de nada. Se reemplaza por una cola en
- * memoria.
+ * Una PWA instalada es casi siempre una sola ventana, así que el lock
+ * entre pestañas protege poco. Se reemplaza por una cola en memoria.
  *
  * ------------------------------------------------------------------
  * OJO con "soltar la cola si el anterior tarda".
@@ -168,25 +148,13 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     flowType: 'implicit',
     autoRefreshToken: true,
-    // Solo en web. En la app nativa NO hay sesión en la URL: Capacitor sirve
-    // desde https://localhost y el login es por password, así que supabase-js
-    // tomaba un lock en cada carga de página para inspeccionar una URL que
-    // nunca va a traer tokens.
-    //
-    // En web SÍ hace falta: /actualizar-clave recibe el token del mail en el
-    // hash de la URL, y sin esto la recuperación de contraseña se rompe.
-    detectSessionInUrl: !isNativeApp(),
-    // El lock va SIEMPRE, no solo en nativo.
-    //
-    // Antes esto era condicional a isNativeApp(), pero esa detección corre
-    // al evaluar el módulo y depende de que Capacitor ya haya inyectado
-    // window.Capacitor. Si llegaba tarde, el fix simplemente no se aplicaba
-    // y el bloqueo seguía — sin ninguna señal de que no estaba activo.
-    //
-    // Aplicarlo también en web es un costo mínimo: lo único que se pierde
-    // es la coordinación entre pestañas al refrescar el token, y la parte
-    // web de Pintó es básicamente la pantalla de recuperar contraseña.
-    // A cambio, no hay forma de quedarse esperando un lock para siempre.
+    // /actualizar-clave recibe el token del mail en el hash de la URL.
+    detectSessionInUrl: true,
+    // Lock en memoria y no navigator.locks. Lo único que se pierde es la
+    // coordinación entre pestañas al refrescar el token, y Supabase la cubre
+    // con su intervalo de reutilización del refresh token (10 s). A cambio no
+    // hay forma de quedarse esperando un lock del navegador para siempre,
+    // que es el cuelgue total que ya sufrió la app.
     lock: createSerialLock(),
   },
   global: { fetch: fetchWithTimeout },

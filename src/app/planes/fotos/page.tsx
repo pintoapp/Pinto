@@ -5,29 +5,64 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Upload, X, Eye } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 
-function compressImage(file: File, maxWidth = 800, quality = 0.7): Promise<string> {
+/** Lado mayor de la foto subida. Alcanza para verla a pantalla completa. */
+const MAX_LADO = 1600;
+/** Fotos por tanda en la grilla. */
+const FOTOS_PAGE = 60;
+
+/**
+ * Reduce la foto en el teléfono antes de subirla: lado mayor MAX_LADO, JPEG.
+ *
+ * Antes se subía el original y se cortaba en 5 MB: una foto normal de un
+ * celular actual (12-50 MP, 4-12 MB) directamente no entraba, y las que sí
+ * entraban pesaban varios MB por cabeza en la grilla. Achicada queda en
+ * unos 300-600 KB sin diferencia visible en pantalla.
+ *
+ * createImageBitmap + object URL en vez de FileReader/dataURL: no arma un
+ * string base64 de 10 MB en memoria, que en iPhones viejos cerraba la
+ * pestaña.
+ */
+async function comprimirFoto(file: File, maxLado = MAX_LADO, quality = 0.82): Promise<Blob> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo leer la imagen. Probá con otra foto (JPG o PNG).'));
+      el.src = url;
+    });
+    const ratio = Math.min(maxLado / Math.max(img.naturalWidth, img.naturalHeight), 1);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * ratio));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('No se pudo procesar la imagen.');
+    // Fondo blanco: un PNG con transparencia pasado a JPEG quedaría negro.
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    // Liberar el canvas enseguida: en iOS la memoria de canvas es escasa.
+    canvas.width = 0;
+    canvas.height = 0;
+    if (!blob) throw new Error('No se pudo procesar la imagen.');
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Data URL de un blob (sólo para el respaldo sin Storage). */
+function blobADataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const ratio = Math.min(maxWidth / img.width, 1);
-        canvas.width = img.width * ratio;
-        canvas.height = img.height * ratio;
-        const ctx = canvas.getContext('2d')!;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.onerror = reject;
-      img.src = e.target?.result as string;
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
   });
 }
 
@@ -39,18 +74,25 @@ function FotosInner() {
   const queryClient = useQueryClient();
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [limite, setLimite] = useState(FOTOS_PAGE);
 
-  const { data: photos } = useQuery({
-    queryKey: ['plan_photos', planId],
+  // Con límite: el álbum de un plan concurrido no puede bajar cientos de
+  // filas de una vez. keepPreviousData evita que "Ver más" vacíe la grilla.
+  const { data: photos, isPending, isError, refetch, isFetching } = useQuery({
+    queryKey: ['plan_photos', planId, limite],
     queryFn: async () => {
       const data = await sb(supabase.from('plan_photos')
         .select('*, user:profiles!user_id(full_name)')
         .eq('plan_id', planId)
-        .order('created_at', { ascending: false }));
+        .order('created_at', { ascending: false })
+        .limit(limite));
       return data ?? [];
     },
     enabled: !!planId,
+    placeholderData: keepPreviousData,
   });
+  const hayMas = (photos?.length ?? 0) >= limite;
 
   /** Cuántas personas vio cada foto. */
   const { data: viewCounts } = useQuery({
@@ -86,19 +128,20 @@ function FotosInner() {
     try {
       let photoUrl = '';
 
-      // Try Supabase Storage first
-      if (file.size > 5 * 1024 * 1024) {
+      if (!file.type.startsWith('image/')) throw new Error('Elegí una imagen.');
+      // Se achica antes de subir: así entran las fotos grandes del teléfono.
+      const comprimida = await comprimirFoto(file);
+      if (comprimida.size > 5 * 1024 * 1024) {
         throw new Error('La foto no puede superar los 5 MB');
       }
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
       // La ruta repetía el nombre del bucket ("plan-photos/<plan>/..."), así
       // que la carpeta [1] era 'plan-photos' y no el id del plan. Por eso la
       // policy de borrado de Storage nunca coincidía y los archivos quedaban
       // huérfanos en el bucket para siempre.
-      const path = `${planId}/${user.id}_${Date.now()}.${ext}`;
+      const path = `${planId}/${user.id}_${Date.now()}.jpg`;
       const { error: upErr } = await supabase.storage
         .from('plan-photos')
-        .upload(path, file, { upsert: true, contentType: file.type });
+        .upload(path, comprimida, { upsert: true, contentType: 'image/jpeg' });
 
       if (!upErr) {
         const { data: { publicUrl } } = supabase.storage.from('plan-photos').getPublicUrl(path);
@@ -108,7 +151,7 @@ function FotosInner() {
         // de Postgres: cientos de KB por fila, devueltos enteros en cada
         // listado. Se comprime más fuerte y se corta si aun así no entra.
         console.warn('[fotos] falló Storage, se usa data URL comprimida:', upErr.message);
-        photoUrl = await compressImage(file, 640, 0.6);
+        photoUrl = await blobADataUrl(await comprimirFoto(file, 640, 0.6));
         if (photoUrl.length > 200_000) {
           throw new Error('No se pudo subir la foto. Probá con una imagen más chica.');
         }
@@ -130,15 +173,44 @@ function FotosInner() {
     }
   };
 
+  const borrarFoto = async (p: { id: string; photo_url?: string | null }) => {
+    if (!confirm('¿Borrar esta foto?')) return;
+    setDeleting(p.id);
+    setUploadError('');
+    try {
+      // Antes no se miraba el error: si RLS lo rechazaba, la foto seguía
+      // ahí y encima se borraba el archivo de Storage.
+      const { error: delErr } = await supabase.from('plan_photos').delete().eq('id', p.id);
+      if (delErr) throw new Error('No se pudo borrar la foto. Probá de nuevo.');
+      // Antes solo se borraba la fila: el archivo seguía público en Storage
+      // indefinidamente.
+      const marker = '/plan-photos/';
+      const url = String(p.photo_url ?? '');
+      const idx = url.indexOf(marker);
+      if (idx >= 0) {
+        const objectPath = url.slice(idx + marker.length).split('?')[0];
+        const { error: rmErr } = await supabase.storage.from('plan-photos').remove([decodeURIComponent(objectPath)]);
+        // La fila ya no está: un archivo huérfano lo levanta la limpieza
+        // de 015, no vale la pena asustar a nadie.
+        if (rmErr) console.warn('[fotos] no se pudo borrar el archivo:', rmErr.message);
+      }
+    } catch (err: any) {
+      setUploadError(err?.message || 'No se pudo borrar la foto.');
+    } finally {
+      setDeleting(null);
+      queryClient.invalidateQueries({ queryKey: ['plan_photos', planId] });
+    }
+  };
+
   return (
     <div className="max-w-lg mx-auto pb-8">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => router.back()} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button onClick={() => router.back()} aria-label="Volver" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <div className="flex-1">
           <h1 className="text-lg font-display font-bold">📸 Fotos de la juntada</h1>
-          <p className="text-xs text-muted">{photos?.length ?? 0} fotos</p>
+          <p className="text-xs text-muted">{photos?.length ?? 0}{hayMas ? '+' : ''} fotos</p>
         </div>
-        <label className={`flex items-center gap-1.5 px-3 py-2 bg-brand-500 text-white rounded-xl text-sm font-medium cursor-pointer ${uploading ? 'opacity-50' : ''}`}>
+        <label className={`flex items-center gap-1.5 px-3 min-h-[44px] bg-brand-500 text-white rounded-xl text-sm font-medium cursor-pointer ${uploading ? 'opacity-50' : ''}`}>
           <Upload size={14} /> {uploading ? 'Subiendo...' : 'Subir'}
           <input type="file" accept="image/*" onChange={handleUpload} className="hidden" disabled={uploading} />
         </label>
@@ -150,7 +222,16 @@ function FotosInner() {
             ❌ {uploadError}
           </div>
         )}
-        {photos?.length === 0 ? (
+        {isError && !photos ? (
+          <div className="text-center py-16">
+            <p className="text-muted mb-3">No se pudieron cargar las fotos.</p>
+            <button onClick={() => void refetch()} className="min-h-[44px] px-5 rounded-full bg-brand-500 text-white font-bold text-sm">
+              Reintentar
+            </button>
+          </div>
+        ) : isPending ? (
+          <div className="text-center py-16 text-faint text-sm">Cargando fotos...</div>
+        ) : photos?.length === 0 ? (
           <div className="text-center py-16 text-faint">
             <p className="text-4xl mb-3">📷</p>
             <p className="font-medium">No hay fotos todavía</p>
@@ -160,7 +241,7 @@ function FotosInner() {
           <div className="grid grid-cols-2 gap-2">
             {photos?.map((p: any) => (
               <div key={p.id} className="relative rounded-xl overflow-hidden aspect-square group">
-                <img src={p.photo_url} alt="" className="w-full h-full object-cover" />
+                <img src={p.photo_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                 <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent p-2 flex items-end justify-between gap-1">
                   <p className="text-white text-[0.6rem] font-medium truncate">{p.user?.full_name}</p>
                   {/* Solo a quien la subió le interesa cuánta gente la vio */}
@@ -170,30 +251,33 @@ function FotosInner() {
                     </span>
                   )}
                 </div>
+                {/* Siempre visible en pantallas táctiles: con opacity-0 +
+                    group-hover el botón no existía en el teléfono. Sólo con
+                    mouse se esconde hasta el hover. */}
                 {p.user_id === user?.id && (
                   <button
-                    onClick={async () => {
-                      if (!confirm('¿Borrar esta foto?')) return;
-                      await supabase.from('plan_photos').delete().eq('id', p.id);
-                      // Antes solo se borraba la fila: el archivo seguía
-                      // público en Storage indefinidamente.
-                      const marker = '/plan-photos/';
-                      const url = String(p.photo_url ?? '');
-                      const idx = url.indexOf(marker);
-                      if (idx >= 0) {
-                        const objectPath = url.slice(idx + marker.length).split('?')[0];
-                        await supabase.storage.from('plan-photos').remove([decodeURIComponent(objectPath)]);
-                      }
-                      queryClient.invalidateQueries({ queryKey: ['plan_photos', planId] });
-                    }}
-                    className="absolute top-1.5 right-1.5 w-7 h-7 bg-black/50 text-white rounded-full flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 active:opacity-100 transition"
+                    onClick={() => void borrarFoto(p)}
+                    disabled={deleting === p.id}
+                    aria-label="Borrar foto"
+                    className="absolute top-0 right-0 w-11 h-11 flex items-center justify-center transition disabled:opacity-50 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
                   >
-                    <X size={14} />
+                    <span className="w-7 h-7 bg-black/60 text-white rounded-full flex items-center justify-center">
+                      <X size={14} />
+                    </span>
                   </button>
                 )}
               </div>
             ))}
           </div>
+        )}
+        {hayMas && (
+          <button
+            onClick={() => setLimite(l => l + FOTOS_PAGE)}
+            disabled={isFetching}
+            className="w-full min-h-[44px] mt-3 rounded-xl border border-line-strong bg-surface text-sm text-muted disabled:opacity-50"
+          >
+            {isFetching ? 'Cargando...' : 'Ver más fotos'}
+          </button>
         )}
       </div>
     </div>

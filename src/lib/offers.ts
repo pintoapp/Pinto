@@ -139,3 +139,70 @@ export function useCampaignTiers(campaignId: string | null | undefined) {
     enabled: !!campaignId,
   });
 }
+
+/**
+ * Valida la escalera y las condiciones antes de mandarlas.
+ *
+ * La base vuelve a validar todo (validate_campaign_tiers en 023), pero acá
+ * el error sale en castellano, al lado del campo y sin un viaje al server.
+ * Antes se podían cargar dos escalones de "3 personas" y la promo se
+ * publicaba igual, con el segundo insert fallando por UNIQUE y la campaña
+ * quedando SIN beneficio.
+ *
+ * Devuelve el mensaje del primer problema, o null si está todo bien.
+ */
+export function validateOffer(o: {
+  tiers: CampaignTier[];
+  valid_weekdays: number[] | null;
+  valid_from_time: string;
+  valid_until_time: string;
+  max_redemptions_total: string;
+}): string | null {
+  if (!o.tiers.length) return 'La promo necesita al menos un escalón de beneficio.';
+
+  const seen = new Set<number>();
+  for (const t of o.tiers) {
+    if (!Number.isInteger(t.min_people) || t.min_people < 1) {
+      return 'Cada escalón necesita una cantidad de personas (1 o más).';
+    }
+    if (seen.has(t.min_people)) {
+      return `Hay dos escalones para ${t.min_people} ${t.min_people === 1 ? 'persona' : 'personas'}. Cada uno tiene que ser para una cantidad distinta.`;
+    }
+    seen.add(t.min_people);
+
+    const needsValue = DISCOUNT_TYPES.find(d => d.value === t.discount_type)?.needsValue;
+    if (needsValue && (t.discount_value == null || !(t.discount_value > 0))) {
+      return `Falta el valor del descuento del escalón de ${t.min_people}.`;
+    }
+    if (t.discount_type === 'percent' && (t.discount_value ?? 0) > 100) {
+      return 'Un descuento no puede ser de más del 100%.';
+    }
+  }
+
+  // [] no es "ningún día": la base lo rechaza. Se manda null (= todos).
+  if (o.valid_weekdays && o.valid_weekdays.length === 0) {
+    return 'Elegí al menos un día en que aplique la promo.';
+  }
+
+  if (o.valid_from_time && o.valid_until_time && o.valid_from_time >= o.valid_until_time) {
+    return 'La franja horaria tiene que terminar después de empezar.';
+  }
+
+  if (o.max_redemptions_total) {
+    const n = Number(o.max_redemptions_total);
+    if (!Number.isInteger(n) || n < 1) return 'El cupo total tiene que ser un número entero mayor a 0.';
+  }
+
+  return null;
+}
+
+/** La escalera como la esperan create_campaign_with_tiers / update_campaign_tiers. */
+export function tiersPayload(tiers: CampaignTier[]) {
+  return tiers.map(t => ({
+    min_people: t.min_people,
+    discount_type: t.discount_type,
+    discount_value: DISCOUNT_TYPES.find(d => d.value === t.discount_type)?.needsValue
+      ? t.discount_value
+      : null,
+  }));
+}

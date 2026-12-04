@@ -84,6 +84,20 @@ function ChatInner() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastCountRef = useRef(0);
+  /**
+   * Cursor del sondeo: el `created_at` del último mensaje que trajo el
+   * SONDEO, no el último del caché.
+   *
+   * Antes el corte salía del último mensaje cacheado. Al enviar, el mensaje
+   * propio se agrega al caché con la hora del servidor; si otra persona había
+   * mandado algo entre el último sondeo y ese envío, quedaba con fecha
+   * ANTERIOR al nuevo corte y el siguiente `gt(created_at)` lo salteaba para
+   * siempre. El envío propio no mueve este cursor: el próximo sondeo pide
+   * desde el último punto que el servidor confirmó y mergeById descarta el
+   * duplicado del mensaje propio.
+   */
+  const pollCursorRef = useRef<string | null>(null);
+  useEffect(() => { pollCursorRef.current = null; }, [planId]);
 
   const { data: plan } = useQuery({
     queryKey: ['chat_plan', planId],
@@ -110,11 +124,18 @@ function ChatInner() {
    * y cuando hay algo, una o dos. El `created_at` del corte sale de una fila
    * que ya vino del servidor, así que no depende del reloj del teléfono.
    */
-  const { data: messages } = useQuery({
+  const {
+    data: messages,
+    isPending: cargandoMensajes,
+    isError: fallaronMensajes,
+    refetch: reintentarMensajes,
+  } = useQuery({
     queryKey: ['chat_messages', planId],
     queryFn: async () => {
       const cached = queryClient.getQueryData<ChatMessage[]>(['chat_messages', planId]) ?? [];
-      const desde = cached.length ? cached[cached.length - 1].created_at : null;
+      // Sin cursor propio (recién montado) se hace la carga completa aunque
+      // haya caché de otra visita: ese caché puede tener huecos.
+      const desde = pollCursorRef.current;
 
       const base = () => supabase
         .from('plan_chat_messages')
@@ -122,18 +143,29 @@ function ChatInner() {
         .eq('plan_id', planId);
 
       if (desde) {
-        const nuevos = await sb(
-          base().gt('created_at', desde).order('created_at', { ascending: true }).limit(CHAT_PAGE),
-        );
+        // gte y no gt: dos mensajes con el mismo created_at no se pierden;
+        // el que ya estaba lo descarta mergeById.
+        const nuevos = (await sb(
+          base().gte('created_at', desde).order('created_at', { ascending: true }).limit(CHAT_PAGE),
+        )) as ChatMessage[] | null;
         if (!nuevos?.length) return cached;
-        return mergeById(cached, nuevos as ChatMessage[]);
+        pollCursorRef.current = nuevos[nuevos.length - 1].created_at;
+        // Con gte vuelve siempre al menos la fila del corte: si no hay nada
+        // que no tengamos, se devuelve el mismo array y no se re-renderiza.
+        const conocidos = new Set(cached.map(m => m.id));
+        if (nuevos.every(m => conocidos.has(m.id))) return cached;
+        return mergeById(cached, nuevos);
       }
 
       // Descendente + reverse: los ÚLTIMOS CHAT_PAGE, que es lo que se quiere ver.
-      const ultimos = await sb(
+      const ultimos = ((await sb(
         base().order('created_at', { ascending: false }).limit(CHAT_PAGE),
-      );
-      return ((ultimos ?? []) as ChatMessage[]).slice().reverse();
+      )) ?? []) as ChatMessage[];
+      const lista = ultimos.slice().reverse();
+      // Chat vacío: no hay fila del servidor para usar de corte, así que se
+      // arranca desde la época y el próximo sondeo trae lo que haya.
+      pollCursorRef.current = lista.length ? lista[lista.length - 1].created_at : '1970-01-01T00:00:00Z';
+      return lista;
     },
     enabled: !!planId,
     refetchInterval: 4000,
@@ -161,6 +193,8 @@ function ChatInner() {
       if (tanda.length) {
         queryClient.setQueryData<ChatMessage[]>(['chat_messages', planId], mergeById(tanda, cached));
       }
+    } catch {
+      setError('No se pudieron cargar los mensajes anteriores. Probá de nuevo.');
     } finally {
       setCargandoViejos(false);
     }
@@ -366,10 +400,21 @@ function ChatInner() {
   const seenBy = (iso: string) =>
     lecturas.filter(r => r.last_read_at && new Date(r.last_read_at) >= new Date(iso));
 
+  // Índice del último mensaje propio confirmado, calculado una vez. Antes
+  // cada burbuja recorría el resto de la lista (cuadrático en chats largos).
+  const lastMineIdx = useMemo(() => {
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].user_id === user?.id) return all[i].pending ? -1 : i;
+    }
+    return -1;
+  }, [all, user?.id]);
+
   return (
-    <div className="flex flex-col h-[100dvh] max-w-lg mx-auto bg-canvas">
+    // relative: el botón "↓" es absolute y sin esto se posicionaba contra la
+    // ventana, no contra el chat.
+    <div className="relative flex flex-col h-[100dvh] max-w-lg mx-auto bg-canvas">
       <header className="flex items-center gap-3 px-4 py-3 border-b border-line bg-surface shrink-0">
-        <button onClick={() => router.back()} className="-m-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button onClick={() => router.back()} aria-label="Volver" className="-m-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <div className="min-w-0">
           <h1 className="text-sm font-bold truncate">💬 {plan?.title || 'Chat del grupo'}</h1>
           <p className="text-[0.65rem] text-faint">
@@ -385,14 +430,32 @@ function ChatInner() {
             <button
               onClick={() => void cargarAnteriores()}
               disabled={cargandoViejos}
-              className="text-[0.7rem] text-muted bg-surface border border-line-strong rounded-full px-4 py-1.5 disabled:opacity-50"
+              className="text-[0.7rem] text-muted bg-surface border border-line-strong rounded-full px-4 min-h-[44px] disabled:opacity-50"
             >
               {cargandoViejos ? 'Cargando...' : 'Ver mensajes anteriores'}
             </button>
           </div>
         )}
 
-        {all.length === 0 && (
+        {/* Si la carga falla no hay que mostrar "¡Arrancá la conversación!":
+            parecería un chat vacío cuando en realidad no se pudo leer. */}
+        {all.length === 0 && fallaronMensajes && (
+          <div className="text-center py-10 text-sm">
+            <p className="text-muted mb-3">No se pudieron cargar los mensajes.</p>
+            <button
+              onClick={() => void reintentarMensajes()}
+              className="min-h-[44px] px-5 rounded-full bg-brand-500 text-white font-bold text-sm"
+            >
+              Reintentar
+            </button>
+          </div>
+        )}
+
+        {all.length === 0 && cargandoMensajes && !fallaronMensajes && (
+          <div className="text-center py-10 text-faint text-sm">Cargando mensajes...</div>
+        )}
+
+        {all.length === 0 && !cargandoMensajes && !fallaronMensajes && (
           <div className="text-center py-10 text-faint text-sm">
             <p className="text-3xl mb-2">💬</p>
             <p>¡Arrancá la conversación!</p>
@@ -408,8 +471,7 @@ function ChatInner() {
             && new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() < 5 * 60_000;
           const newDay = !prev || !sameDay(prev.created_at, m.created_at);
           const seen = isMine && !m.pending ? seenBy(m.created_at) : [];
-          const isLastMine = isMine && !m.pending
-            && !all.slice(i + 1).some(x => x.user_id === user?.id);
+          const isLastMine = i === lastMineIdx;
 
           return (
             <div key={m.id}>
@@ -480,7 +542,7 @@ function ChatInner() {
       {!atBottom && (
         <button
           onClick={() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); void markRead(); }}
-          className="absolute bottom-24 right-5 w-10 h-10 rounded-full bg-surface border border-line-strong shadow-lg flex items-center justify-center text-muted"
+          className="absolute bottom-24 right-5 w-11 h-11 rounded-full bg-surface border border-line-strong shadow-lg flex items-center justify-center text-muted"
           aria-label="Ir al último mensaje"
         >
           ↓
@@ -508,7 +570,7 @@ function ChatInner() {
           >
             <div className="flex items-start justify-between gap-3 mb-1">
               <p className="text-xs font-bold text-faint">Info del mensaje</p>
-              <button onClick={() => setInfoOf(null)} className="-mt-2 -mr-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint shrink-0">
+              <button onClick={() => setInfoOf(null)} aria-label="Cerrar" className="-mt-2 -mr-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint shrink-0">
                 <X size={18} />
               </button>
             </div>
@@ -576,7 +638,14 @@ function ChatInner() {
       )}
 
       <div className="shrink-0 border-t border-line bg-surface px-3 py-2 safe-bottom">
-        {error && <p className="text-xs text-red-500 mb-2 px-1">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-500 mb-2 px-1">{error}</p>}
+        {/* Con mensajes ya cargados, un sondeo fallido no vacía el chat:
+            sólo se avisa que puede no estar al día. */}
+        {fallaronMensajes && all.length > 0 && (
+          <p className="text-[0.65rem] text-amber-600 mb-2 px-1">
+            Sin conexión con el chat: puede que no veas los últimos mensajes.
+          </p>
+        )}
         {/* El visto es silencioso por naturaleza: si el RPC falla, la única
             señal sería que nadie ve nunca los tildes celestes. */}
         {readError && (
@@ -603,7 +672,7 @@ function ChatInner() {
             onClick={() => void sendMessage()}
             disabled={!msg.trim()}
             aria-label="Enviar"
-            className="p-2.5 bg-brand-500 text-white rounded-full disabled:opacity-40 active:scale-90 transition shrink-0"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-brand-500 text-white rounded-full disabled:opacity-40 active:scale-90 transition shrink-0"
           >
             <Send size={18} />
           </button>

@@ -21,16 +21,10 @@ export default function RecoverPasswordPage() {
     setError('');
     
     try {
-      // Dentro de la app de Android el origin es "https://localhost" (lo fija
-      // Capacitor con androidScheme), así que el link del mail apuntaba a un
-      // host inexistente y la recuperación de contraseña quedaba rota en el
-      // celular. Hay que usar sí o sí la URL pública del sitio.
-      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL;
-      if (!siteUrl) {
-        throw new Error(
-          'La app no está configurada para recuperar contraseñas. Escribinos a soporte@pinto.app.',
-        );
-      }
+      // La URL pública configurada manda; si falta, en la PWA el origin real
+      // del sitio sirve igual (ya no existe el "https://localhost" del APK).
+      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
+        || `${window.location.origin}${process.env.NEXT_PUBLIC_BASE_PATH || ''}`;
 
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${siteUrl.replace(/\/$/, '')}/actualizar-clave/`,
@@ -61,7 +55,7 @@ export default function RecoverPasswordPage() {
             onClick={() => router.push('/login')}
             className="w-full py-3 bg-brand-500 text-white font-semibold rounded-xl transition shadow-md shadow-brand-500/20"
           >
-            Volver al inicio
+            Volver a iniciar sesión
           </button>
         </div>
       </div>
@@ -70,9 +64,11 @@ export default function RecoverPasswordPage() {
 
   return (
     <div className="min-h-screen flex flex-col justify-center px-6">
-      <button 
-        onClick={() => router.push('/login')} 
-        className="absolute top-6 left-4 p-2 text-faint"
+      <button
+        onClick={() => router.push('/login')}
+        aria-label="Volver a iniciar sesión"
+        className="absolute left-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"
+        style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
       >
         <ArrowLeft size={22} />
       </button>
@@ -85,14 +81,17 @@ export default function RecoverPasswordPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">
+            <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">
               {error}
             </div>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Email</label>
+            <label htmlFor="rec-email" className="block text-sm font-medium text-ink-soft mb-1">Email</label>
             <input
+              id="rec-email"
+              autoComplete="email"
+              inputMode="email"
               type="email"
               value={email}
               onChange={e => setEmail(e.target.value)}
@@ -113,7 +112,7 @@ export default function RecoverPasswordPage() {
 
         <p className="text-center text-sm text-muted mt-6">
           ¿Te acordaste?{' '}
-          <Link href="/login" className="text-brand-500 font-medium">Iniciá sesión</Link>
+          <Link href="/login" className="text-brand-500 font-medium inline-block py-3 -my-3">Iniciá sesión</Link>
         </p>
       </div>
     </div>

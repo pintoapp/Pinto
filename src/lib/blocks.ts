@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from './supabase';
 import { useAuth } from './auth';
@@ -21,11 +22,20 @@ import { useAuth } from './auth';
 
 export const BLOCKED_IDS_KEY = ['blocked_ids'] as const;
 
-/** Ids de los usuarios que bloqueó el usuario actual. */
+const SIN_BLOQUEOS: string[] = [];
+
+/**
+ * Ids de los usuarios que bloqueó el usuario actual.
+ *
+ * Si la lectura falla NO se devuelve una lista vacía: eso mostraría de golpe
+ * el contenido de la gente bloqueada. Se tira el error para que TanStack
+ * reintente y conserve el último dato bueno; mientras no haya ninguno,
+ * `error` queda expuesto para que la pantalla avise.
+ */
 export function useBlockedIds() {
   const { user } = useAuth();
 
-  const { data } = useQuery({
+  const { data, error, isError } = useQuery({
     queryKey: [...BLOCKED_IDS_KEY, user?.id],
     queryFn: async () => {
       if (!user) return [] as string[];
@@ -35,7 +45,7 @@ export function useBlockedIds() {
         .eq('blocker_id', user.id);
       if (error) {
         console.error('[blocks] no se pudieron leer los bloqueos:', error.message);
-        return [] as string[];
+        throw error;
       }
       return (rows ?? []).map(r => r.blocked_id as string);
     },
@@ -43,11 +53,16 @@ export function useBlockedIds() {
     staleTime: 60_000,
   });
 
-  const blockedIds = data ?? [];
+  const blockedIds = data ?? SIN_BLOQUEOS;
+  // Memoizado: un Set nuevo en cada render rompía los useMemo de los
+  // listados que lo usan como dependencia.
+  const blockedSet = useMemo(() => new Set(blockedIds), [blockedIds]);
   return {
     blockedIds,
-    blockedSet: new Set(blockedIds),
-    isBlocked: (id: string | null | undefined) => !!id && blockedIds.includes(id),
+    blockedSet,
+    isBlocked: (id: string | null | undefined) => !!id && blockedSet.has(id),
+    /** Error al leer los bloqueos (con data previa, la lista sigue siendo la última buena). */
+    error: isError ? error : null,
   };
 }
 

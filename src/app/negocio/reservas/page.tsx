@@ -1,38 +1,39 @@
 'use client';
 
+import { useState } from 'react';
 import { ArrowLeft, Check, X, Users, Clock } from 'lucide-react';
-import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { useMyBusiness } from '@/lib/business';
+import { exito, error as hapticError } from '@/lib/haptics';
+
+const STATUS_LABEL: Record<string, string> = {
+  confirmed: 'Pendiente',
+  cancelled: 'Cancelada',
+  completed: 'Asistió',
+  no_show: 'No vino',
+};
 
 export default function NegocioReservasPage() {
-  const { user } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState('');
 
-  const { data: business } = useQuery({
-    queryKey: ['my_business'],
-    queryFn: async () => {
-      if (!user) return null;
-      const data = await sb(supabase.from('businesses').select('id').eq('owner_user_id', user.id).maybeSingle());
-      return data;
-    },
-    enabled: !!user,
-  });
+  const { business, isLoading: loadingBusiness, error: businessError } = useMyBusiness();
 
-  const { data: reservations, isLoading, error: queryError, refetch, isFetching } = useQuery({
+  const { data: reservations, isLoading: loadingReservations, error: reservationsError, refetch, isFetching } = useQuery({
     queryKey: ['business_reservations', business?.id],
     queryFn: async () => {
-      if (!business) return [];
-      const campaignIds = await sb(supabase.from('campaigns').select('id').eq('business_id', business.id));
-      if (!campaignIds?.length) return [];
+      // Un solo viaje: el !inner filtra por negocio del lado del server.
+      // Antes bajaba primero todos los ids de campañas y los mandaba en un
+      // IN() que crecía con cada promo.
       const data = await sb(supabase
         .from('reservations')
-        .select(`*, campaign:campaigns(title), profile:profiles(full_name)`)
-        .in('campaign_id', campaignIds.map((c: any) => c.id))
+        .select(`*, campaign:campaigns!inner(title, business_id), profile:profiles(full_name)`)
+        .eq('campaign.business_id', business!.id)
         .order('reserved_at', { ascending: false })
         .limit(50));
       return data ?? [];
@@ -40,11 +41,35 @@ export default function NegocioReservasPage() {
     enabled: !!business,
   });
 
+  const isLoading = loadingBusiness || (!!business && loadingReservations);
+  const queryError = businessError ?? reservationsError;
+
+  /**
+   * "Completar" pasa por confirm_reservation_attendance (023), igual que el
+   * panel: mismo bloqueo, misma regla de "solo si sigue pendiente". Acá no
+   * se pide importe (queda en 0: no registra ingreso). "No vino" es un
+   * UPDATE filtrado por estado. Antes ambos descartaban el error.
+   */
   const updateStatus = useMutation({
-    mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      await supabase.from('reservations').update({ status }).eq('id', id);
+    mutationFn: async ({ id, status }: { id: string; status: 'completed' | 'no_show' }) => {
+      if (status === 'completed') {
+        const { data, error } = await supabase.rpc('confirm_reservation_attendance', { p_reservation_id: id, p_amount_per_person: 0 });
+        if (error) throw error;
+        const res = data as { ok: boolean; error?: string };
+        if (!res.ok) throw new Error(res.error ?? 'No se pudo completar la reserva');
+        return;
+      }
+      const rows = await sb(supabase.from('reservations').update({ status }).eq('id', id).eq('status', 'confirmed').select('id'));
+      if (!rows?.length) throw new Error('La reserva ya no estaba pendiente');
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['business_reservations'] }),
+    onMutate: () => setActionError(''),
+    onSuccess: () => { void exito(); },
+    onError: (err: any) => { void hapticError(); setActionError(err?.message ?? 'No se pudo actualizar la reserva'); },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['business_reservations'] });
+      queryClient.invalidateQueries({ queryKey: ['pending_reservations'] });
+      queryClient.invalidateQueries({ queryKey: ['business_stats'] });
+    },
   });
 
   const statusColors: Record<string, string> = {
@@ -57,11 +82,14 @@ export default function NegocioReservasPage() {
   return (
     <div className="max-w-lg mx-auto pb-6">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => router.push('/negocio')} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button onClick={() => router.push('/negocio')} aria-label="Volver al panel" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <h1 className="text-lg font-display font-bold">Reservas recibidas</h1>
       </header>
 
       <div className="px-4 space-y-3">
+        {actionError && (
+          <p role="alert" className="text-xs text-red-600 bg-red-50 dark:bg-red-500/15 dark:text-red-300 rounded-xl px-3 py-2 break-words">⚠️ {actionError}</p>
+        )}
         {isLoading ? (
           <PageSpinner fullScreen={false} />
         ) : queryError ? (
@@ -75,6 +103,11 @@ export default function NegocioReservasPage() {
               className="mt-4 px-5 py-2.5 bg-brand-500 text-white rounded-xl font-medium text-sm disabled:opacity-50 active:scale-95 transition">
               {isFetching ? 'Reintentando...' : 'Reintentar'}
             </button>
+          </div>
+        ) : !business ? (
+          <div className="text-center py-16 text-faint">
+            <p className="text-4xl mb-3">🏪</p>
+            <p>Todavía no creaste tu negocio</p>
           </div>
         ) : !reservations?.length ? (
           <div className="text-center py-16 text-faint">
@@ -93,14 +126,14 @@ export default function NegocioReservasPage() {
                     <span className="flex items-center gap-0.5"><Clock size={11} /> {new Date(r.reserved_at).toLocaleDateString('es-AR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
                   </div>
                 </div>
-                <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${statusColors[r.status]}`}>{r.status}</span>
+                <span className={`text-xs font-medium px-2 py-0.5 rounded-full shrink-0 ${statusColors[r.status]}`}>{STATUS_LABEL[r.status] ?? r.status}</span>
               </div>
               {r.status === 'confirmed' && (
                 <div className="flex gap-2 mt-3">
-                  <button onClick={() => updateStatus.mutate({ id: r.id, status: 'completed' })} className="flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-full bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300">
+                  <button onClick={() => updateStatus.mutate({ id: r.id, status: 'completed' })} disabled={updateStatus.isPending} className="flex items-center gap-1 min-h-[44px] disabled:opacity-50 text-xs font-medium px-3 py-1.5 rounded-full bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300">
                     <Check size={12} /> Completar
                   </button>
-                  <button onClick={() => updateStatus.mutate({ id: r.id, status: 'no_show' })} className="flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-full bg-subtle text-muted">
+                  <button onClick={() => { if (confirm('¿Marcar que no vino?')) updateStatus.mutate({ id: r.id, status: 'no_show' }); }} disabled={updateStatus.isPending} className="flex items-center gap-1 min-h-[44px] disabled:opacity-50 text-xs font-medium px-3 py-1.5 rounded-full bg-subtle text-muted">
                     <X size={12} /> No asistió
                   </button>
                 </div>

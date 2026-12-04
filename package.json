@@ -1,9 +1,9 @@
 {
   "name": "pinto",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=20.0.0"
   },
   "scripts": {
     "dev": "next dev",
@@ -11,35 +11,20 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "build:mobile": "next build && npx cap sync",
-    "sync:android": "npx cap sync android",
-    "open:android": "npx cap open android",
-    "android:dev": "next build && npx cap sync android && cd android && ./gradlew installDebug",
-    "android:release": "next build && npx cap sync android && cd android && ./gradlew bundleRelease",
-    "android:clean": "cd android && ./gradlew clean",
-    "android:logs": "adb logcat -s Capacitor:V Capacitor/Console:V chromium:V FirebaseMessaging:V",
     "check:embeds": "node scripts/check-embeds.mjs",
     "verify": "npm run typecheck && npm run lint && npm run check:embeds && npm run check:spinners",
     "check:spinners": "node scripts/check-spinners.mjs",
-    "assetlinks": "node scripts/assetlinks.mjs"
+    "vapid": "node scripts/vapid.mjs",
+    "predev": "node scripts/manifest.mjs",
+    "prebuild": "node scripts/manifest.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "^8.3.1",
-    "@capacitor/app": "^8.1.0",
-    "@capacitor/core": "^8.3.1",
-    "@capacitor/geolocation": "^8.2.0",
-    "@capacitor/haptics": "^8.0.2",
-    "@capacitor/ios": "^8.3.1",
-    "@capacitor/keyboard": "^8.0.3",
-    "@capacitor/local-notifications": "^8.0.2",
-    "@capacitor/push-notifications": "^8.0.3",
-    "@capacitor/splash-screen": "^8.0.1",
-    "@capacitor/status-bar": "^8.0.2",
     "@hookform/resolvers": "^3.9.0",
     "@supabase/ssr": "^0.10.2",
     "@supabase/supabase-js": "^2.104.0",
     "@tanstack/react-query": "^5.62.0",
     "date-fns": "^4.1.0",
+    "jsqr": "^1.4.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.468.0",
     "next": "14.2.35",
@@ -50,8 +35,6 @@
     "zod": "^3.24.0"
   },
   "devDependencies": {
-    "@capacitor/assets": "^3.0.5",
-    "@capacitor/cli": "^8.5.1",
     "@types/leaflet": "^1.9.21",
     "@types/node": "^20",
     "@types/qrcode": "^1.5.5",

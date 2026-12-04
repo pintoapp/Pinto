@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Users, Bell, User, LayoutDashboard, Megaphone, MessageCircle } from 'lucide-react';
+import { Home, Users, Bell, User, LayoutDashboard, MessageCircle, Receipt, PlusSquare } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { useUnreadCount } from '@/lib/inbox';
 import { tap } from '@/lib/haptics';
@@ -21,23 +21,29 @@ import { tap } from '@/lib/haptics';
  * saber la diferencia entre Inicio, Feed y Explorar, así que la barra no
  * enseñaba el modelo mental de la app, lo escondía.
  *
- * Ahora son cuatro y cada una es una intención distinta: descubrir (Inicio),
- * organizar (Planes), enterarse (Avisos), vos (Perfil). Explorar, Cerca y
- * Comunidad pasaron a ser accesos desde Inicio, que es de donde salen.
+ * Ahora son cinco y cada una es una intención distinta: descubrir (Inicio),
+ * organizar (Planes), hablar (Mensajes, el reemplazo de WhatsApp con los
+ * negocios), enterarse (Avisos), vos (Perfil). Explorar, Cerca y Comunidad
+ * son accesos desde Inicio, que es de donde salen.
+ *
+ * El negocio tiene en el centro "Publicar": es lo que más hace en el día,
+ * como el + de Instagram.
  */
 
 const userNav = [
   { href: '/', label: 'Inicio', icon: Home },
   { href: '/planes', label: 'Planes', icon: Users },
+  { href: '/mensajes', label: 'Mensajes', icon: MessageCircle },
   { href: '/avisos', label: 'Avisos', icon: Bell, conGlobo: true },
   { href: '/perfil', label: 'Perfil', icon: User },
 ];
 
 const businessNav = [
   { href: '/negocio', label: 'Panel', icon: LayoutDashboard },
-  { href: '/negocio/campanas', label: 'Promos', icon: Megaphone },
+  { href: '/negocio/pedidos', label: 'Pedidos', icon: Receipt },
+  { href: '/negocio/publicar', label: 'Publicar', icon: PlusSquare },
   { href: '/negocio/mensajes', label: 'Mensajes', icon: MessageCircle },
-  { href: '/perfil', label: 'Cuenta', icon: User },
+  { href: '/avisos', label: 'Avisos', icon: Bell, conGlobo: true },
 ];
 
 export function BottomNav() {
@@ -45,7 +51,7 @@ export function BottomNav() {
   const { role } = useAuth();
   const sinLeer = useUnreadCount();
 
-  if (pathname?.startsWith('/login') || pathname?.startsWith('/registro')) return null;
+  if (pathname?.startsWith('/login') || pathname?.startsWith('/registro') || pathname?.startsWith('/instalar')) return null;
   if (role === 'admin' && pathname?.startsWith('/admin')) return null;
 
   const navItems = role === 'business' ? businessNav : userNav;

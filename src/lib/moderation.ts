@@ -11,17 +11,27 @@
 //   "salimos del canal"    → "anal"
 // Ahora se compara por palabra completa con límites tipo \b, y las frases
 // de varias palabras se buscan como frase.
+//
+// Aun por palabra completa, algunos términos son demasiado ambiguos para un
+// filtro automático y se sacaron de la lista:
+//   "paco"     → nombre propio ("vamos con Paco")
+//   "concha"   → "concha acústica", "Concha" (nombre), caracoles en la playa
+//   "trio"     → "trío de jazz", "somos un trío"
+//   "cuchillo" → "taller de cuchillos", asado
+//   "matar"    → "matar el tiempo", "matar el hambre"
+//   "pete"     → nombre propio (Pete) y apodos
+// Para lo que se escape del filtro está la denuncia (/reportar).
 
 const BLOCKED_WORDS = [
   // Sexual
-  'sexo', 'sexual', 'coger', 'garchar', 'pija', 'concha', 'tetas', 'orgia',
-  'pete', 'porno', 'xxx', 'nudes', 'escort', 'trio',
+  'sexo', 'sexual', 'coger', 'garchar', 'pija', 'tetas', 'orgia',
+  'porno', 'xxx', 'nudes', 'escort',
   'swinger', 'milf', 'hookup',
   'masturbacion', 'fetiche',
   // Violencia
-  'matar', 'golpear', 'apuñalar',
-  'cuchillo', 'navaja', 'afanar', 'chorear',
-  'falopa', 'merca', 'porro', 'faso', 'cocaina', 'paco',
+  'golpear', 'apuñalar',
+  'navaja', 'afanar', 'chorear',
+  'falopa', 'merca', 'porro', 'faso', 'cocaina',
   'lastimar', 'venganza',
   // Estafas
   'estafa', 'piramide', 'multinivel',

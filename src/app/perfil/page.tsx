@@ -10,10 +10,14 @@ import type { UserInterest } from '@/types/database';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { SelectorTema } from '@/components/shared/SelectorTema';
+import { PushCard } from '@/components/pwa/PushCard';
 
 function getAge(birthYear: number | null): string | null {
   if (!birthYear) return null;
   const age = new Date().getFullYear() - birthYear;
+  // Sin esta rama, alguien de 15 aparecía como "18-25". Para menores no se
+  // muestra rango: la app no expone la edad de menores en ningún lado.
+  if (age < 18) return null;
   if (age <= 25) return '18-25';
   if (age <= 35) return '26-35';
   if (age <= 45) return '36-45';
@@ -33,7 +37,7 @@ function UserProfile() {
   const router = useRouter();
 
   const { data: interests } = useQuery({
-    queryKey: ['my_interests_display'],
+    queryKey: ['my_interests_display', user?.id],
     queryFn: async () => {
       if (!user) return [];
       const data = await sb(supabase.from('user_interest_links').select('interest:user_interests(*)').eq('user_id', user.id));
@@ -59,7 +63,7 @@ function UserProfile() {
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-display font-bold truncate">{profile?.full_name || 'Usuario'}</h1>
-              <Link href="/perfil/editar" className="-m-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><Edit size={14} /></Link>
+              <Link href="/perfil/editar" aria-label="Editar perfil" className="-m-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><Edit size={14} /></Link>
             </div>
             <p className="text-xs text-muted">{user!.email}</p>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
@@ -80,17 +84,17 @@ function UserProfile() {
         <div className="bg-surface rounded-2xl border border-line p-3 text-center shadow-sm">
           <p className="text-xl">{rep.emoji}</p>
           <p className="text-lg font-black">{profile?.reputation_score ?? 50}</p>
-          <p className={`text-[0.55rem] font-bold px-1.5 py-0.5 rounded-full mx-auto w-fit ${rep.color}`}>{rep.label}</p>
+          <p className={`text-[0.7rem] font-bold px-1.5 py-0.5 rounded-full mx-auto w-fit ${rep.color}`}>{rep.label}</p>
         </div>
         <div className="bg-surface rounded-2xl border border-line p-3 text-center shadow-sm">
           <p className="text-xl">🎯</p>
           <p className="text-lg font-black">{profile?.plans_created_count ?? 0}</p>
-          <p className="text-[0.55rem] text-faint font-bold">Creados</p>
+          <p className="text-[0.7rem] text-faint font-bold">Creados</p>
         </div>
         <div className="bg-surface rounded-2xl border border-line p-3 text-center shadow-sm">
           <p className="text-xl">🤝</p>
           <p className="text-lg font-black">{profile?.plans_joined_count ?? 0}</p>
-          <p className="text-[0.55rem] text-faint font-bold">Unidos</p>
+          <p className="text-[0.7rem] text-faint font-bold">Unidos</p>
         </div>
       </div>
 
@@ -107,6 +111,11 @@ function UserProfile() {
         </div>
       )}
 
+      {/* Avisos push: desde acá se activan con contexto (pedido listo, respuestas). */}
+      <div className="px-4 pb-4 empty:hidden">
+        <PushCard />
+      </div>
+
       {/* Menu */}
       <div className="px-4 space-y-2">
         <Link href="/perfil/editar" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
@@ -114,9 +123,22 @@ function UserProfile() {
           <span className="font-medium text-sm">Editar perfil</span>
           <ChevronRight size={16} className="ml-auto text-faint" />
         </Link>
+        <Link href="/pedidos" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
+          <span className="text-xl">🛍️</span>
+          <span className="font-medium text-sm">Mis pedidos</span>
+          <ChevronRight size={16} className="ml-auto text-faint" />
+        </Link>
         <Link href="/reservas" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
           <span className="text-xl">🎫</span>
           <span className="font-medium text-sm">Mis reservas</span>
+          <ChevronRight size={16} className="ml-auto text-faint" />
+        </Link>
+        <Link href="/plus" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
+          <span className="text-xl">⭐</span>
+          <div>
+            <span className="font-medium text-sm block">Pintó Plus</span>
+            <span className="text-[0.6rem] text-faint">{profile?.is_verified ? 'Activo: tenés la insignia de verificado' : 'Insignia de verificado y prioridad en planes'}</span>
+          </div>
           <ChevronRight size={16} className="ml-auto text-faint" />
         </Link>
         <Link href="/favoritos" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
@@ -185,7 +207,7 @@ function LegalLinks() {
       <Link href="/perfil/eliminar" className="block text-xs text-red-400">Eliminar mi cuenta</Link>
       <p className="text-[0.6rem] text-faint pt-2">Pintó · Catamarca, Argentina</p>
       {/* Sirve para saber qué build está corriendo sin tener que adivinar */}
-      <Link href="/diagnostico" className="block text-[0.55rem] text-faint font-mono underline">
+      <Link href="/diagnostico" className="block text-[0.7rem] text-faint font-mono underline">
         build {process.env.NEXT_PUBLIC_BUILD_ID} · {process.env.NEXT_PUBLIC_BUILD_DATE}
       </Link>
     </div>
@@ -213,6 +235,10 @@ function BusinessProfile() {
           </div>
         </div>
       </header>
+
+      <div className="px-4 pb-4 empty:hidden">
+        <PushCard />
+      </div>
 
       <div className="px-4 space-y-2">
         <Link href="/negocio" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">

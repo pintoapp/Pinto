@@ -16,7 +16,9 @@ import { QueryState } from '@/components/shared/QueryState';
 function getAge(birthYear: number | null): string | null {
   if (!birthYear) return null;
   const age = new Date().getFullYear() - birthYear;
-  if (age < 18) return '18-';
+  // Menores: no se muestra ningún rango ("18- años" no decía nada y además
+  // exponía que la persona es menor).
+  if (age < 18) return null;
   if (age <= 25) return '18-25';
   if (age <= 35) return '26-35';
   if (age <= 45) return '36-45';
@@ -110,7 +112,7 @@ function VerPerfilInner() {
     <div className="flex flex-col items-center justify-center min-h-[60vh] text-faint px-6 text-center">
       <p className="text-4xl mb-3">👤</p>
       <p>{!id ? 'No pudimos abrir el perfil' : 'Perfil no encontrado'}</p>
-      <button onClick={() => router.back()} className="text-brand-500 font-medium mt-3">Volver</button>
+      <button onClick={() => (window.history.length > 1 ? router.back() : router.push('/'))} className="min-h-[44px] text-brand-500 font-medium mt-3">Volver</button>
     </div>
   );
 
@@ -119,8 +121,11 @@ function VerPerfilInner() {
 
   return (
     <div className="max-w-lg mx-auto pb-6">
-      <div className="sticky top-0 z-10 flex items-center gap-3 px-4 py-3 glass">
-        <button onClick={() => router.back()} className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
+      {/* top = recorte del notch: el padding-top del body sólo corre la
+          posición inicial; al scrollear, un sticky con top-0 se pegaba debajo
+          de la barra de estado en la PWA instalada. */}
+      <div className="sticky z-10 flex items-center gap-3 px-4 py-3 glass" style={{ top: 'var(--sat, 0px)' }}>
+        <button onClick={() => (window.history.length > 1 ? router.back() : router.push('/'))} aria-label="Volver" className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
         <h2 className="font-display font-bold">Perfil</h2>
       </div>
 
@@ -208,15 +213,24 @@ function VerPerfilInner() {
         */}
         {user && user.id !== id && (
           <div className="pt-2 border-t border-line space-y-2">
+            {/* El error de bloquear/desbloquear se perdía: el usuario creía
+                haber bloqueado a alguien que seguía sin bloquear. */}
+            {(block.error || unblock.error) && (
+              <p role="alert" className="text-xs text-red-500 text-center">
+                {block.error
+                  ? `No se pudo bloquear: ${(block.error as Error).message}`
+                  : `No se pudo desbloquear: ${(unblock.error as Error).message}`}
+              </p>
+            )}
             {isBlocked(id) ? (
               <div className="bg-canvas rounded-xl p-3 text-center">
                 <p className="text-xs text-muted mb-2">🚫 Tenés a esta persona bloqueada</p>
                 <button
                   onClick={() => id && unblock.mutate(id)}
                   disabled={unblock.isPending}
-                  className="text-xs font-semibold text-brand-500 disabled:opacity-50"
+                  className="min-h-[44px] px-3 text-xs font-semibold text-brand-500 disabled:opacity-50"
                 >
-                  Desbloquear
+                  {unblock.isPending ? 'Desbloqueando...' : 'Desbloquear'}
                 </button>
               </div>
             ) : confirmBlock ? (
@@ -226,13 +240,13 @@ function VerPerfilInner() {
                 </p>
                 <div className="flex gap-2">
                   <button
-                    onClick={() => { if (id) block.mutate(id); setConfirmBlock(false); }}
+                    onClick={() => { if (id) block.mutate(id, { onSuccess: () => setConfirmBlock(false) }); }}
                     disabled={block.isPending}
-                    className="flex-1 py-2 bg-red-500 text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                    className="flex-1 py-2 min-h-[44px] bg-red-500 text-white rounded-xl text-xs font-bold disabled:opacity-50"
                   >
-                    Sí, bloquear
+                    {block.isPending ? 'Bloqueando...' : 'Sí, bloquear'}
                   </button>
-                  <button onClick={() => setConfirmBlock(false)} className="flex-1 py-2 bg-surface border border-line-strong rounded-xl text-xs font-medium">
+                  <button onClick={() => { setConfirmBlock(false); block.reset(); }} className="flex-1 py-2 min-h-[44px] bg-surface border border-line-strong rounded-xl text-xs font-medium">
                     Cancelar
                   </button>
                 </div>
@@ -241,13 +255,13 @@ function VerPerfilInner() {
               <div className="flex gap-2">
                 <button
                   onClick={() => setConfirmBlock(true)}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-canvas text-muted rounded-xl text-xs font-medium border border-line-strong"
+                  className="flex-1 min-h-[44px] flex items-center justify-center gap-1.5 py-2.5 bg-canvas text-muted rounded-xl text-xs font-medium border border-line-strong"
                 >
                   <Ban size={14} /> Bloquear
                 </button>
                 <Link
                   href={`/reportar?type=user&id=${id}`}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-canvas text-muted rounded-xl text-xs font-medium border border-line-strong"
+                  className="flex-1 min-h-[44px] flex items-center justify-center gap-1.5 py-2.5 bg-canvas text-muted rounded-xl text-xs font-medium border border-line-strong"
                 >
                   <Flag size={14} /> Denunciar
                 </Link>

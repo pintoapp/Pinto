@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { consumirVolver } from '@/lib/cart';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth';
@@ -22,7 +23,7 @@ export default function LoginPage() {
     setError('');
     try {
       await signIn(email, password);
-      router.push('/');
+      router.push(consumirVolver());
     } catch (err: any) {
       setError(err.message || 'Error al iniciar sesión');
     } finally {
@@ -32,7 +33,15 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex flex-col justify-center px-6">
-      <button onClick={() => router.back()} className="absolute top-6 left-4 p-2 text-faint"><ArrowLeft size={22} /></button>
+      {/* top con el recorte del notch: en la PWA instalada el botón quedaba
+          debajo de la isla. Sin historial (se abrió /login directo) vuelve
+          al inicio en vez de no hacer nada. */}
+      <button
+        onClick={() => (window.history.length > 1 ? router.back() : router.push('/'))}
+        aria-label="Volver"
+        className="absolute left-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"
+        style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)' }}
+      ><ArrowLeft size={22} /></button>
 
       <div className="max-w-sm mx-auto w-full">
         <div className="text-center mb-8">
@@ -42,12 +51,14 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">{error}</div>
+            <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">{error}</div>
           )}
 
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Email</label>
+            <label htmlFor="login-email" className="block text-sm font-medium text-ink-soft mb-1">Email</label>
             <input
+              id="login-email"
+              inputMode="email"
               type="email"
               value={email}
               onChange={e => setEmail(e.target.value)}
@@ -58,21 +69,29 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-ink-soft mb-1">Contraseña</label>
+            <label htmlFor="login-clave" className="block text-sm font-medium text-ink-soft mb-1">Contraseña</label>
             <div className="relative">
               <input
+                id="login-clave"
+                autoComplete="current-password"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl border border-line-strong bg-surface focus:border-brand-400 focus:ring-2 focus:ring-brand-100 outline-none transition text-sm pr-12"
                 placeholder="••••••••"
               />
-              <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-3 text-faint">
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                aria-pressed={showPassword}
+                className="absolute right-0 top-0 h-full min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"
+              >
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
             <div className="flex justify-end mt-1">
-              <Link href="/recuperar-clave" className="text-xs text-brand-500 font-medium">
+              <Link href="/recuperar-clave" className="text-xs text-brand-500 font-medium py-3 -my-2">
                 ¿Olvidaste tu contraseña?
               </Link>
             </div>
@@ -89,7 +108,7 @@ export default function LoginPage() {
 
         <p className="text-center text-sm text-muted mt-6">
           ¿No tenés cuenta?{' '}
-          <Link href="/registro" className="text-brand-500 font-medium">Registrate</Link>
+          <Link href="/registro" className="text-brand-500 font-medium inline-block py-3 -my-3">Registrate</Link>
         </p>
       </div>
     </div>

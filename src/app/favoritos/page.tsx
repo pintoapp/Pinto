@@ -9,11 +9,11 @@ import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 
 export default function FavoritosPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const queryClient = useQueryClient();
 
   const { data: favorites, isLoading, error: queryError, refetch, isFetching } = useQuery({
-    queryKey: ['favorites'],
+    queryKey: ['favorites', user?.id],
     queryFn: async () => {
       if (!user) return [];
       const data = await sb(supabase
@@ -29,16 +29,25 @@ export default function FavoritosPage() {
 
   const removeFav = useMutation({
     mutationFn: async (favId: string) => {
-      await supabase.from('favorites').delete().eq('id', favId);
+      // El error se ignoraba: el favorito no se borraba y nadie decía nada.
+      const { error } = await supabase.from('favorites').delete().eq('id', favId);
+      if (error) throw error;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['favorites'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['favorites'] });
+      void queryClient.invalidateQueries({ queryKey: ['favorite'] });
+    },
   });
+
+  // Mientras la sesión carga, `user` es null: sin esto se mostraba
+  // "Iniciá sesión" un instante a alguien que ya estaba logueado.
+  if (authLoading) return <PageSpinner />;
 
   if (!user) return (
     <div className="max-w-lg mx-auto flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
       <Heart size={48} className="text-gray-200 mb-4" />
       <p className="text-muted mb-3">Iniciá sesión para ver tus favoritos</p>
-      <Link href="/login" className="text-brand-500 font-medium">Iniciar sesión</Link>
+      <Link href="/login" className="min-h-[44px] inline-flex items-center text-brand-500 font-medium">Iniciar sesión</Link>
     </div>
   );
 
@@ -50,6 +59,11 @@ export default function FavoritosPage() {
       </header>
 
       <div className="px-4 space-y-3">
+        {removeFav.isError && (
+          <p role="alert" className="text-xs text-red-500 text-center">
+            No se pudo quitar el favorito: {(removeFav.error as Error)?.message ?? 'probá de nuevo'}
+          </p>
+        )}
         {isLoading ? (
           <PageSpinner fullScreen={false} />
         ) : queryError ? (
@@ -80,13 +94,18 @@ export default function FavoritosPage() {
                     <p className="text-xs text-muted truncate">{fav.campaign.business?.name}</p>
                   </Link>
                 ) : fav.business ? (
-                  <Link href={`/negocio/detalle?slug=${fav.business.slug}`}>
+                  <Link href={`/local?slug=${fav.business.slug}`}>
                     <h3 className="font-semibold text-sm">{fav.business.name}</h3>
                     <p className="text-xs text-muted truncate">{fav.business.address}</p>
                   </Link>
                 ) : null}
               </div>
-              <button onClick={() => removeFav.mutate(fav.id)} className="p-2 text-faint hover:text-red-500 transition">
+              <button
+                onClick={() => removeFav.mutate(fav.id)}
+                disabled={removeFav.isPending && removeFav.variables === fav.id}
+                aria-label={`Quitar ${fav.campaign?.title ?? fav.business?.name ?? 'favorito'} de favoritos`}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center text-faint hover:text-red-500 transition disabled:opacity-40"
+              >
                 <Trash2 size={16} />
               </button>
             </div>

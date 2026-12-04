@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Users, Plus, Calendar, MapPin, ChevronRight, Clock } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type Query } from '@tanstack/react-query';
 import { useUserLocation, haversineDistance } from '@/lib/geolocation';
 import { useBlockedIds, filterBlocked } from '@/lib/blocks';
 import { DistanceBadge } from '@/components/shared/DistanceBadge';
@@ -19,10 +19,18 @@ import { tap } from '@/lib/haptics';
 
 /** Tamaño de tanda del listado de planes. */
 const PLANES_PAGE = 30;
+/** Radio del filtro "Cerca". */
+const CERCA_KM = 10;
+
+interface PaginaPlanes {
+  items: any[];
+  /** Si el servidor devolvió el tope entero: probablemente hay más. */
+  hayMas: boolean;
+}
 
 export default function PlanesFeedPage() {
   const { user, role } = useAuth();
-  const { location } = useUserLocation();
+  const { location, loading: locating, error: locationError, requestLocation } = useUserLocation();
   const { blockedSet } = useBlockedIds();
   const [filter, setFilter] = useState<'all' | 'nearby' | 'today'>('all');
   const [catFilter, setCatFilter] = useState('');
@@ -38,8 +46,10 @@ export default function PlanesFeedPage() {
   // Cuántos planes pedir. Crece al tocar "ver más": antes la lista se
   // cortaba en 30 sin decirlo y no había forma de ver el resto.
   const [tope, setTope] = useState(PLANES_PAGE);
+  // Cambiar de filtro vuelve a la primera tanda.
+  useEffect(() => { setTope(PLANES_PAGE); }, [filter, catFilter]);
 
-  const { data: plans, isLoading, error: queryError, refetch, isFetching } = useQuery({
+  const { data: pagina, isLoading, error: queryError, refetch, isFetching } = useQuery<PaginaPlanes>({
     // catFilter y location se usan dentro de queryFn pero no estaban en la
     // key: al tocar una categoría, react-query servía el resultado cacheado
     // y los botones de filtro parecían no hacer nada.
@@ -59,12 +69,25 @@ export default function PlanesFeedPage() {
       if (filter === 'today') {
         query = query.eq('plan_date', today());
       }
+      // "Cerca" se filtra en el servidor con una caja alrededor del usuario.
+      // Antes se traían los 30 planes más próximos EN FECHA y recién ahí se
+      // quedaba con los de 10 km: con 30 planes lejanos por delante, "Cerca"
+      // salía vacío aunque hubiera planes a la vuelta. La caja es un poco
+      // más grande que el círculo; el haversine de abajo hace el corte fino.
+      if (filter === 'nearby' && location) {
+        const dLat = CERCA_KM / 111;
+        const dLng = CERCA_KM / (111 * Math.max(Math.cos((location.lat * Math.PI) / 180), 0.01));
+        query = query
+          .gte('latitude', location.lat - dLat).lte('latitude', location.lat + dLat)
+          .gte('longitude', location.lng - dLng).lte('longitude', location.lng + dLng);
+      }
 
       // El rollout de sb() no matcheó este caso porque la cadena se arma
       // en una variable. Seguía devolviendo [] ante cualquier error, así que
       // un fallo se veía como "no hay planes disponibles".
       const data = await sb(query);
       let result = (data ?? []) as any[];
+      const hayMas = result.length >= tope;
 
       // Add distance if user has location
       if (location) {
@@ -76,14 +99,26 @@ export default function PlanesFeedPage() {
         }));
 
         if (filter === 'nearby') {
-          result = result.filter((p: any) => p.distance <= 10); // Within 10km
+          result = result.filter((p: any) => p.distance <= CERCA_KM);
           result.sort((a: any, b: any) => a.distance - b.distance);
         }
       }
 
-      return result;
+      return { items: result, hayMas };
+    },
+    // Sin ubicación "Cerca" no tiene con qué filtrar: arriba se pide.
+    enabled: !(filter === 'nearby' && !location),
+    // "Ver más" sólo cambia el tope: se mantiene la lista anterior mientras
+    // llega la nueva en vez de reemplazarla por el spinner. Con otro filtro
+    // sí se muestra la carga: la lista vieja no tiene nada que ver.
+    placeholderData: (prev: PaginaPlanes | undefined, prevQuery: Query<PaginaPlanes, Error, PaginaPlanes, readonly unknown[]> | undefined) => {
+      const k = prevQuery?.queryKey;
+      if (!k) return undefined;
+      const mismaBusqueda = k[1] === filter && k[2] === catFilter && k[3] === location?.lat && k[4] === location?.lng;
+      return mismaBusqueda ? prev : undefined;
     },
   });
+  const plans = pagina?.items;
 
   // Los planes de personas bloqueadas no se muestran
   const visiblePlans = filterBlocked<any>(plans, blockedSet, p => p.creator_id);
@@ -98,10 +133,10 @@ export default function PlanesFeedPage() {
         </div>
         {user && role !== 'business' && (
           <div className="flex gap-2">
-            <Link href="/planes/random" className="p-2.5 bg-accent-100 text-accent-600 rounded-xl">
+            <Link href="/planes/random" aria-label="Plan al azar" className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-accent-100 text-accent-600 rounded-xl">
               🎲
             </Link>
-            <Link href="/planes/crear" className="p-2.5 bg-brand-500 text-white rounded-xl shadow-md shadow-brand-500/20">
+            <Link href="/planes/crear" aria-label="Crear plan" className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-brand-500 text-white rounded-xl shadow-md shadow-brand-500/20">
               <Plus size={20} />
             </Link>
           </div>
@@ -118,7 +153,7 @@ export default function PlanesFeedPage() {
           <button
             key={f.key}
             onClick={() => setFilter(f.key as any)}
-            className={`px-3.5 py-2 rounded-full text-sm font-medium transition ${
+            className={`px-3.5 min-h-[44px] rounded-full text-sm font-medium transition ${
               filter === f.key ? 'bg-brand-500 text-white shadow-md' : 'bg-surface text-muted border border-line-strong'
             }`}
           >
@@ -130,16 +165,32 @@ export default function PlanesFeedPage() {
       {/* Category filter */}
       <div className="flex gap-1.5 px-4 pb-3 overflow-x-auto no-scrollbar">
         <button onClick={() => setCatFilter('')}
-          className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition ${!catFilter ? 'bg-gray-900 text-white' : 'bg-subtle text-muted'}`}>
+          className={`shrink-0 px-3 min-h-[44px] rounded-full text-xs font-medium transition ${!catFilter ? 'bg-gray-900 text-white' : 'bg-subtle text-muted'}`}>
           Todas
         </button>
         {categories?.map((cat: any) => (
           <button key={cat.id} onClick={() => setCatFilter(catFilter === cat.id ? '' : cat.id)}
-            className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-medium transition ${catFilter === cat.id ? 'bg-gray-900 text-white' : 'bg-subtle text-muted'}`}>
+            className={`shrink-0 px-3 min-h-[44px] rounded-full text-xs font-medium transition ${catFilter === cat.id ? 'bg-gray-900 text-white' : 'bg-subtle text-muted'}`}>
             {cat.emoji} {cat.name}
           </button>
         ))}
       </div>
+
+      {/* "Cerca" sin ubicación no puede filtrar nada: se pide en vez de
+          mostrar la lista completa como si fuera la de cerca. */}
+      {filter === 'nearby' && !location && (
+        <div className="mx-4 mb-3 bg-surface border border-line rounded-xl px-4 py-3 text-sm">
+          <p className="text-muted">Para ver planes a menos de {CERCA_KM} km necesitamos tu ubicación.</p>
+          {locationError && <p className="text-xs text-red-500 mt-1">{locationError}</p>}
+          <button
+            onClick={() => void requestLocation()}
+            disabled={locating}
+            className="mt-2 min-h-[44px] px-4 rounded-xl bg-brand-500 text-white font-medium text-sm disabled:opacity-50"
+          >
+            {locating ? 'Buscando...' : '📍 Usar mi ubicación'}
+          </button>
+        </div>
+      )}
 
       {/* Plans */}
       <div className="px-4 space-y-3">
@@ -167,10 +218,10 @@ export default function PlanesFeedPage() {
           <div className="text-center py-14 px-6">
             <p className="text-5xl mb-4">🌵</p>
             <p className="font-semibold text-ink">
-              {catFilter || filter === 'today' ? 'Nada con esos filtros' : 'Todavía no hay planes'}
+              {catFilter || filter !== 'all' ? 'Nada con esos filtros' : 'Todavía no hay planes'}
             </p>
             <p className="text-sm text-muted mt-1 leading-relaxed">
-              {catFilter || filter === 'today'
+              {catFilter || filter !== 'all'
                 ? 'Probá sacando algún filtro, o armá vos el primero.'
                 : 'Sé el primero: elegís un lugar, una hora, y la gente se suma.'}
             </p>
@@ -246,11 +297,11 @@ export default function PlanesFeedPage() {
         )}
 
         {/* Si volvió exactamente el tope, es probable que haya más. */}
-        {!isLoading && !queryError && plans && plans.length >= tope && (
+        {!isLoading && !queryError && pagina?.hayMas && (
           <button
             onClick={() => setTope((t: number) => t + PLANES_PAGE)}
             disabled={isFetching}
-            className="w-full py-3 text-sm font-medium text-muted bg-surface border border-line rounded-xl disabled:opacity-50"
+            className="w-full min-h-[44px] py-3 text-sm font-medium text-muted bg-surface border border-line rounded-xl disabled:opacity-50"
           >
             {isFetching ? 'Cargando...' : 'Ver más planes'}
           </button>

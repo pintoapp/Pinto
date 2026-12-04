@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Search, MapPin, Star, ChevronRight, Filter } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import type { Business, BusinessCategory, Zone } from '@/types/database';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
@@ -15,8 +15,19 @@ export default function ExplorarPage() {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedZone, setSelectedZone] = useState('all');
 
+  // Debounce de 300 ms: antes cada tecla disparaba una consulta y, al
+  // cambiar la clave, la lista se vaciaba y mostraba el esqueleto por cada
+  // letra.
+  const [busqueda, setBusqueda] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setBusqueda(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const { data: categories } = useQuery({
-    queryKey: ['business_categories'],
+    // Clave propia: la home pide las mismas categorías ordenadas por nombre
+    // y, compartiendo clave, una le pisaba el orden a la otra.
+    queryKey: ['business_categories', 'explorar'],
     queryFn: async () => {
       const data = await sb(supabase.from('business_categories').select('*').eq('is_active', true).order('sort_order'));
       return (data ?? []) as BusinessCategory[];
@@ -32,7 +43,7 @@ export default function ExplorarPage() {
   });
 
   const { data: businesses, isLoading, error: queryError, refetch, isFetching } = useQuery({
-    queryKey: ['businesses', selectedCategory, selectedZone, search],
+    queryKey: ['businesses', selectedCategory, selectedZone, busqueda],
     queryFn: async () => {
       let query = supabase
         .from('businesses')
@@ -46,13 +57,17 @@ export default function ExplorarPage() {
         if (cat) query = query.eq('category_id', cat.id);
       }
       if (selectedZone !== 'all') query = query.eq('zone_id', selectedZone);
-      if (search) query = query.ilike('name', `%${search}%`);
+      // % y _ son comodines de ILIKE: escapados, "50%" busca "50%" literal.
+      if (busqueda) query = query.ilike('name', `%${busqueda.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
 
       // Mismo caso que en /planes: la cadena se arma en una variable, así
       // que el rollout de sb() no la tocó y el error seguía descartándose.
       const data = await sb(query.limit(30));
       return (data ?? []) as Business[];
     },
+    // Mientras llega el resultado nuevo queda el anterior en pantalla, en
+    // vez de volver al esqueleto con cada filtro.
+    placeholderData: keepPreviousData,
   });
 
   return (
@@ -65,9 +80,11 @@ export default function ExplorarPage() {
       {/* Search */}
       <div className="px-4 pb-3">
         <div className="relative">
-          <Search size={16} className="absolute left-3 top-3 text-faint" />
+          <Search size={16} className="absolute left-3 top-3 text-faint" aria-hidden />
           <input
-            type="text"
+            type="search"
+            aria-label="Buscar negocios"
+            enterKeyHint="search"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Buscar negocios..."
@@ -81,7 +98,8 @@ export default function ExplorarPage() {
         <select
           value={selectedCategory}
           onChange={e => setSelectedCategory(e.target.value)}
-          className="shrink-0 text-sm px-3 py-2 rounded-full border border-line-strong bg-surface text-muted outline-none"
+          aria-label="Categoría"
+          className="shrink-0 text-sm px-3 py-2.5 min-h-[44px] rounded-full border border-line-strong bg-surface text-muted outline-none"
         >
           <option value="all">Todas las categorías</option>
           {categories?.map(c => <option key={c.id} value={c.slug}>{c.icon} {c.name}</option>)}
@@ -89,7 +107,8 @@ export default function ExplorarPage() {
         <select
           value={selectedZone}
           onChange={e => setSelectedZone(e.target.value)}
-          className="shrink-0 text-sm px-3 py-2 rounded-full border border-line-strong bg-surface text-muted outline-none"
+          aria-label="Zona"
+          className="shrink-0 text-sm px-3 py-2.5 min-h-[44px] rounded-full border border-line-strong bg-surface text-muted outline-none"
         >
           <option value="all">Todas las zonas</option>
           {zones?.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
@@ -97,7 +116,7 @@ export default function ExplorarPage() {
       </div>
 
       {/* Results */}
-      <div className="px-4 space-y-3">
+      <div className={`px-4 space-y-3 transition-opacity ${isFetching && !isLoading ? 'opacity-60' : ''}`} aria-busy={isFetching}>
         {isLoading ? (
           <PageSpinner fullScreen={false} onRetry={() => void refetch()} skeleton={<SkeletonLista cuantos={4} />} />
         ) : queryError ? (
@@ -121,7 +140,7 @@ export default function ExplorarPage() {
           businesses.map(biz => (
             <Link
               key={biz.id}
-              href={`/negocio/detalle?slug=${biz.slug}`}
+              href={`/local?slug=${biz.slug}`}
               className="flex items-center gap-3 p-3 bg-surface rounded-xl border border-line shadow-sm hover:shadow-md transition"
             >
               <div className="w-12 h-12 rounded-xl bg-subtle flex items-center justify-center text-lg shrink-0">
@@ -135,7 +154,7 @@ export default function ExplorarPage() {
                     /* Los negocios se publican sin revisión previa, así que la
                        etiqueta no es decorativa: es lo único que le dice a la
                        gente que todavía nadie comprobó que el local exista. */
-                    : <span className="shrink-0 text-[0.55rem] font-medium px-1.5 py-0.5 rounded-full bg-subtle text-muted" title="Todavía nadie canjeó una promo acá">sin verificar</span>}
+                    : <span className="shrink-0 text-[0.7rem] font-medium px-1.5 py-0.5 rounded-full bg-subtle text-muted" title="Todavía nadie canjeó una promo acá">sin verificar</span>}
                   {biz.is_featured && <Star size={12} className="text-yellow-500 fill-yellow-500 shrink-0" />}
                 </div>
                 <p className="text-xs text-muted truncate">{(biz.category as any)?.name}</p>

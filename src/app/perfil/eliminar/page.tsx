@@ -5,10 +5,11 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, AlertTriangle, Trash2 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { PageSpinner } from '@/components/shared/PageSpinner';
 import { supabase } from '@/lib/supabase';
 
 export default function EliminarCuentaPage() {
-  const { user, signOut } = useAuth();
+  const { user, signOut, loading: authLoading } = useAuth();
   const router = useRouter();
   const [step, setStep] = useState<'info' | 'confirm' | 'done'>('info');
   const [loading, setLoading] = useState(false);
@@ -54,6 +55,8 @@ export default function EliminarCuentaPage() {
     }
   };
 
+  if (authLoading) return <PageSpinner />;
+
   if (!user) {
     return (
       <div className="max-w-lg mx-auto px-4 pt-20 text-center">
@@ -66,7 +69,7 @@ export default function EliminarCuentaPage() {
   return (
     <div className="max-w-lg mx-auto pb-8">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => router.back()} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button onClick={() => (window.history.length > 1 ? router.back() : router.push('/perfil'))} aria-label="Volver" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <h1 className="text-lg font-display font-bold text-red-600">Eliminar cuenta</h1>
       </header>
 
@@ -119,7 +122,7 @@ export default function EliminarCuentaPage() {
         {step === 'confirm' && (
           <>
             {error && (
-              <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">
+              <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">
                 ⚠️ {error}
               </div>
             )}
@@ -130,6 +133,8 @@ export default function EliminarCuentaPage() {
               </p>
               <input
                 type="text"
+                aria-label="Escribí ELIMINAR para confirmar"
+                autoComplete="off"
                 value={confirmText}
                 onChange={e => setConfirmText(e.target.value.toUpperCase())}
                 placeholder="Escribí ELIMINAR"

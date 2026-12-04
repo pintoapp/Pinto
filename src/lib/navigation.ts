@@ -20,10 +20,17 @@ export function toAppUrl(route: string): string {
   return query ? `${withSlash}?${query}` : withSlash;
 }
 
+const BASE = process.env.NEXT_PUBLIC_BASE_PATH || '';
+
+/** URL absoluta dentro de la app, con el prefijo de GitHub Pages (/Pinto). */
+export function withBase(route: string): string {
+  return `${BASE}${toAppUrl(route)}`;
+}
+
 /** Navegación dura, solo para cuando no hay router disponible. */
 export function navigateTo(route: string) {
   if (typeof window === 'undefined') return;
-  window.location.assign(toAppUrl(route));
+  window.location.assign(withBase(route));
 }
 
 // ============================================================

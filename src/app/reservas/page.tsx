@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { CalendarCheck, X, Clock, Users } from 'lucide-react';
+import { CalendarCheck, X, Clock, Users, QrCode } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -9,11 +9,11 @@ import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 
 export default function ReservasPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const queryClient = useQueryClient();
 
   const { data: reservations, isLoading, error: queryError, refetch, isFetching } = useQuery({
-    queryKey: ['my_reservations'],
+    queryKey: ['my_reservations', user?.id],
     queryFn: async () => {
       if (!user) return [];
       const data = await sb(supabase
@@ -29,10 +29,21 @@ export default function ReservasPage() {
 
   const cancelReservation = useMutation({
     mutationFn: async (id: string) => {
-      await supabase.from('reservations').update({ status: 'cancelled' }).eq('id', id);
+      // El error se ignoraba: la reserva seguía confirmada y la pantalla no
+      // decía nada.
+      const { error } = await supabase.from('reservations').update({ status: 'cancelled' }).eq('id', id);
+      if (error) throw error;
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['my_reservations'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['my_reservations'] });
+      void queryClient.invalidateQueries({ queryKey: ['my_reservation'] });
+    },
   });
+
+  const cancelar = (id: string) => {
+    if (!window.confirm('¿Cancelar esta reserva? El local libera tu lugar.')) return;
+    cancelReservation.mutate(id);
+  };
 
   const statusColors: Record<string, string> = {
     confirmed: 'bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300',
@@ -47,11 +58,13 @@ export default function ReservasPage() {
     no_show: 'No asistió',
   };
 
+  if (authLoading) return <PageSpinner />;
+
   if (!user) return (
     <div className="max-w-lg mx-auto flex flex-col items-center justify-center min-h-[60vh] text-center px-6">
       <CalendarCheck size={48} className="text-gray-200 mb-4" />
       <p className="text-muted mb-3">Iniciá sesión para ver tus reservas</p>
-      <Link href="/login" className="text-brand-500 font-medium">Iniciar sesión</Link>
+      <Link href="/login" className="min-h-[44px] inline-flex items-center text-brand-500 font-medium">Iniciar sesión</Link>
     </div>
   );
 
@@ -112,12 +125,28 @@ export default function ReservasPage() {
                   </span>
                 </div>
                 {res.status === 'confirmed' && (
-                  <button
-                    onClick={() => cancelReservation.mutate(res.id)}
-                    className="mt-3 text-xs text-red-500 font-medium flex items-center gap-1"
-                  >
-                    <X size={12} /> Cancelar reserva
-                  </button>
+                  <div className="mt-3 flex items-center gap-2">
+                    {/* Nada enlazaba al QR: la pantalla existía pero no había forma de llegar. */}
+                    <Link
+                      href={`/reservas/qr?id=${res.id}`}
+                      className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-brand-500 text-white text-sm font-semibold rounded-xl active:scale-95 transition"
+                    >
+                      <QrCode size={16} /> Ver QR
+                    </Link>
+                    <button
+                      onClick={() => cancelar(res.id)}
+                      disabled={cancelReservation.isPending && cancelReservation.variables === res.id}
+                      className="min-h-[44px] px-3 text-xs text-red-500 font-medium flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <X size={12} />
+                      {cancelReservation.isPending && cancelReservation.variables === res.id ? 'Cancelando...' : 'Cancelar reserva'}
+                    </button>
+                  </div>
+                )}
+                {cancelReservation.isError && cancelReservation.variables === res.id && (
+                  <p role="alert" className="mt-2 text-xs text-red-500">
+                    No se pudo cancelar: {(cancelReservation.error as Error)?.message ?? 'probá de nuevo'}
+                  </p>
                 )}
               </div>
             );

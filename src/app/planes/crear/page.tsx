@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
@@ -10,6 +10,8 @@ import { useUserLocation } from '@/lib/geolocation';
 import { moderateContent } from '@/lib/moderation';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { today } from '@/lib/dates';
+import { error as hapticoError } from '@/lib/haptics';
 
 function CrearPlanInner() {
   const searchParams = useSearchParams();
@@ -20,6 +22,10 @@ function CrearPlanInner() {
   const { user } = useAuth();
   const { location } = useUserLocation();
   const [loading, setLoading] = useState(false);
+  // El estado `loading` no alcanza para frenar el doble toque: entre el
+  // primer toque y el re-render ya puede entrar el segundo. El ref es
+  // sincrónico.
+  const enviandoRef = useRef(false);
   const [error, setError] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [form, setForm] = useState({
@@ -52,64 +58,70 @@ function CrearPlanInner() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (enviandoRef.current) return;
     if (!user) { router.push('/login'); return; }
-    if (!form.title || !form.plan_date) { setError('Título y fecha son obligatorios'); return; }
+    if (!form.title.trim() || !form.plan_date) { setError('Título y fecha son obligatorios'); return; }
+    // El input tiene min, pero en algunos navegadores se puede tipear igual.
+    if (form.plan_date < today()) { setError('La fecha no puede ser anterior a hoy'); return; }
 
-    // Rate limit: max 5 active plans
-    const { count } = await supabase.from('social_plans')
-      .select('id', { count: 'exact' })
-      .eq('creator_id', user.id)
-      .in('status', ['open', 'full']);
-    if (count && count >= 5) {
-      setError('Tenés 5 planes activos. Cerrá o cancelá alguno antes de crear otro.');
-      return;
+    const max = parseInt(form.max_members, 10);
+    if (!Number.isFinite(max) || max < 2 || max > 50) { setError('El grupo tiene que ser de 2 a 50 personas'); return; }
+
+    // Moderación antes de tocar la red: no tiene sentido ir al servidor
+    // con un texto que se va a rechazar.
+    const titleCheck = moderateContent(form.title);
+    if (!titleCheck.ok) { setError(titleCheck.reason); return; }
+    if (form.description) {
+      const descCheck = moderateContent(form.description);
+      if (!descCheck.ok) { setError(descCheck.reason); return; }
     }
 
+    enviandoRef.current = true;
     setLoading(true);
     setError('');
 
-    // Content moderation
-    const titleCheck = moderateContent(form.title);
-    if (!titleCheck.ok) { setError(titleCheck.reason); setLoading(false); return; }
-    if (form.description) {
-      const descCheck = moderateContent(form.description);
-      if (!descCheck.ok) { setError(descCheck.reason); setLoading(false); return; }
-    }
     try {
-      const { data: plan, error: insertErr } = await supabase.from('social_plans').insert({
-        creator_id: user.id,
-        campaign_id: campaignId || null,
-        category_id: categoryId || null,
-        title: form.title,
-        description: form.description || null,
-        plan_date: form.plan_date,
-        plan_time: form.plan_time || null,
-        meeting_point: form.meeting_point || campaign?.business?.address || null,
-        max_members: parseInt(form.max_members) || 6,
-        visibility: form.visibility,
-        latitude: location?.lat ?? null,
-        longitude: location?.lng ?? null,
-        status: 'open',
-      }).select('id').single();
-
-      if (insertErr) throw insertErr;
-
-      // Add creator as member
-      const { error: memberErr } = await supabase.from('social_plan_members').insert({
-        plan_id: plan.id,
-        user_id: user.id,
-        role: 'creator',
+      /*
+       * Plan + membresía del creador en una sola transacción
+       * (022_fixes_planes.sql). Antes eran dos inserts: si el segundo
+       * fallaba quedaba un plan sin su creador adentro, sin chat ni fotos.
+       * El tope de 5 planes activos también se controla ahí, con un lock por
+       * usuario: contado desde el cliente, dos toques seguidos pasaban.
+       */
+      const { data: planId, error: rpcErr } = await supabase.rpc('create_social_plan', {
+        p_title: form.title.trim(),
+        p_description: form.description || null,
+        p_plan_date: form.plan_date,
+        p_plan_time: form.plan_time || null,
+        p_meeting_point: form.meeting_point || campaign?.business?.address || null,
+        p_max_members: max,
+        p_visibility: form.visibility,
+        p_campaign_id: campaignId || null,
+        p_category_id: categoryId || null,
+        p_latitude: location?.lat ?? null,
+        p_longitude: location?.lng ?? null,
       });
-      if (memberErr) throw memberErr;
+
+      if (rpcErr) {
+        // 23514 = validaciones y límites del servidor, con mensaje para la
+        // persona (5 planes activos, límite diario de 018, fecha pasada).
+        if (rpcErr.code === '23514' && rpcErr.message) throw new Error(rpcErr.message);
+        throw new Error('No se pudo crear el plan. Probá de nuevo.');
+      }
+      if (!planId) throw new Error('No se pudo crear el plan. Probá de nuevo.');
 
       // Invalidate queries to ensure fresh data in lists
       queryClient.invalidateQueries({ queryKey: ['social_plans'] });
       queryClient.invalidateQueries({ queryKey: ['my_created_plans'] });
 
-      router.push(`/planes/detalle?id=${plan.id}`);
+      // replace: volver atrás desde el detalle no tiene que reabrir el
+      // formulario ya enviado.
+      router.replace(`/planes/detalle?id=${planId as string}`);
+      // enviandoRef queda en true a propósito: la pantalla se va.
     } catch (err: any) {
-      setError(err.message || 'Error al crear plan');
-    } finally {
+      void hapticoError();
+      setError(err?.message || 'Error al crear plan');
+      enviandoRef.current = false;
       setLoading(false);
     }
   };
@@ -119,7 +131,7 @@ function CrearPlanInner() {
   return (
     <div className="max-w-lg mx-auto pb-8">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => router.back()} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button type="button" onClick={() => router.back()} aria-label="Volver" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <div>
           <h1 className="text-lg font-display font-bold">Crear plan</h1>
           {campaign && <p className="text-xs text-accent-600">📢 Basado en: {campaign.title}</p>}
@@ -127,7 +139,7 @@ function CrearPlanInner() {
       </header>
 
       <form onSubmit={handleSubmit} className="px-4 space-y-4">
-        {error && <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">{error}</div>}
+        {error && <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">{error}</div>}
 
         <div>
           <label className="block text-sm font-medium text-ink-soft mb-1">Título del plan *</label>
@@ -154,7 +166,7 @@ function CrearPlanInner() {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-sm font-medium text-ink-soft mb-1">Día *</label>
-            <input type="date" value={form.plan_date} onChange={e => setForm({ ...form, plan_date: e.target.value })} className={inputClass} />
+            <input type="date" min={today()} value={form.plan_date} onChange={e => setForm({ ...form, plan_date: e.target.value })} className={inputClass} />
           </div>
           <div>
             <label className="block text-sm font-medium text-ink-soft mb-1">Hora</label>
@@ -179,7 +191,7 @@ function CrearPlanInner() {
           <div className="flex flex-wrap gap-2">
             {categories?.map((cat: any) => (
               <button key={cat.id} type="button" onClick={() => setCategoryId(categoryId === cat.id ? '' : cat.id)}
-                className={`px-3 py-1.5 rounded-full text-sm font-medium transition ${categoryId === cat.id ? 'bg-brand-500 text-white' : 'bg-subtle text-muted'}`}>
+                className={`px-3 min-h-[44px] rounded-full text-sm font-medium transition ${categoryId === cat.id ? 'bg-brand-500 text-white' : 'bg-subtle text-muted'}`}>
                 {cat.emoji} {cat.name}
               </button>
             ))}

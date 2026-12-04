@@ -66,7 +66,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // tendría sesión y el token quedaría asociado al usuario anterior,
     // que seguiría recibiendo los avisos en ese teléfono.
     await unregisterPush();
-    await supabase.auth.signOut();
+    // Sin red, signOut() devuelve error SIN borrar la sesión local: la UI
+    // decía "saliste" y al reabrir seguías adentro. scope 'local' borra la
+    // sesión de este aparato pase lo que pase con el servidor.
+    const { error } = await supabase.auth.signOut();
+    if (error) await supabase.auth.signOut({ scope: 'local' });
     setUser(null);
     setProfile(null);
   }, []);

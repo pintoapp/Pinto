@@ -1,52 +1,61 @@
 'use client';
 
-import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle, XCircle } from 'lucide-react';
 import Link from 'next/link';
-import type { Business } from '@/types/database';
 import { parseMoney, formatMoney } from '@/lib/money';
-import { Link2 } from 'lucide-react';
 import { useState } from 'react';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { QueryState } from '@/components/shared/QueryState';
 import type { BusinessLimits } from '@/types/database';
+import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
+import { exito, error as hapticError, aviso } from '@/lib/haptics';
+import { NegocioHub } from '@/components/business/NegocioHub';
 
 export default function NegocioDashboard() {
-  const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [actionError, setActionError] = useState('');
 
-  const { data: business, isLoading } = useQuery<Business | null>({
-    queryKey: ['business', 'me', user?.id],
+  // Una sola consulta compartida por todas las pantallas del negocio (ver
+  // src/lib/business.ts). Antes cada una tenía su clave y /negocio/nuevo
+  // invalidaba otra: el panel seguía ofreciendo "Crear mi negocio" y el
+  // dueño terminaba con dos.
+  const { business, isLoading, error: businessError, refetch: refetchBusiness, isFetching: fetchingBusiness } = useMyBusiness();
+
+  // Pedidos pagos sin aceptar: el globito del acceso a Pedidos.
+  const { data: pedidosNuevos } = useQuery({
+    queryKey: ['negocio', 'pedidos_nuevos', business?.id],
     queryFn: async () => {
-      if (!user) return null;
-      const data = await sb(supabase.from('businesses').select('*').eq('owner_user_id', user.id));
-      if (data && data.length > 0) {
-        const b = data[0] as Business;
-        const catData = await sb(supabase.from('business_categories').select('name, icon').eq('id', b.category_id).single());
-        if (catData) b.category = catData as any;
-        return b;
-      }
-      return null;
+      const { count, error } = await supabase.from('orders')
+        .select('id', { count: 'exact', head: true })
+        .eq('business_id', business!.id).eq('status', 'paid');
+      if (error) throw error;
+      return count ?? 0;
     },
-    enabled: !!user,
+    enabled: !!business?.id,
+    refetchInterval: 30_000,
   });
 
+  // Solo conteos: con head:true PostgREST devuelve el número sin bajar filas.
+  // Antes `count: 'exact'` sin head traía además todas las filas (hasta
+  // 1000) solo para tirarlas.
   const { data: stats } = useQuery({
     queryKey: ['business_stats', business?.id],
     queryFn: async () => {
-      if (!business) return null;
-      const campData = await sb(supabase.from('campaigns').select('id').eq('business_id', business.id));
-      const campIds = campData?.map((c: any) => c.id) ?? [];
-      const [reservations, views, unreadMsgs] = await Promise.all([
-        campIds.length > 0 ? supabase.from('reservations').select('id', { count: 'exact' }).in('campaign_id', campIds).eq('status', 'confirmed') : { count: 0 },
-        supabase.from('analytics_events').select('id', { count: 'exact' }).eq('business_id', business.id).eq('event_type', 'campaign_view'),
-        supabase.from('business_messages').select('id', { count: 'exact' }).eq('business_id', business.id).eq('is_read', false).eq('sender_role', 'user'),
+      const id = business!.id;
+      const [campaigns, reservations, views, unreadMsgs] = await Promise.all([
+        supabase.from('campaigns').select('id', { count: 'exact', head: true }).eq('business_id', id),
+        supabase.from('reservations').select('id, campaign:campaigns!inner(business_id)', { count: 'exact', head: true })
+          .eq('campaign.business_id', id).eq('status', 'confirmed'),
+        supabase.from('analytics_events').select('id', { count: 'exact', head: true }).eq('business_id', id).eq('event_type', 'campaign_view'),
+        supabase.from('business_messages').select('id', { count: 'exact', head: true }).eq('business_id', id).eq('is_read', false).eq('sender_role', 'user'),
       ]);
+      for (const r of [campaigns, reservations, views, unreadMsgs]) if (r.error) throw r.error;
       return {
-        campaigns: campIds.length,
-        reservations: (reservations as any).count ?? 0,
+        campaigns: campaigns.count ?? 0,
+        reservations: reservations.count ?? 0,
         views: views.count ?? 0,
         unreadMsgs: unreadMsgs.count ?? 0,
       };
@@ -90,38 +99,79 @@ export default function NegocioDashboard() {
     enabled: !!business,
   });
 
-  // Approve
+  /**
+   * Confirmar asistencia.
+   *
+   * Eran dos escrituras sueltas desde el teléfono (UPDATE de la reserva +
+   * INSERT del ingreso), sin mirar errores y con el botón siempre activo:
+   * dos toques rápidos registraban el ingreso dos veces. Ahora es una sola
+   * función en la base (confirm_reservation_attendance, 023) que solo
+   * cambia la reserva si sigue 'confirmed' y mete el ingreso en la misma
+   * transacción. El importe lo confirma el negocio: price_text es texto
+   * libre y adivinar plata de ahí daba cualquier cosa.
+   */
   const approveReservation = useMutation({
-    mutationFn: async ({ reservationId, campaignTitle, amountPerPerson, partySize }: { reservationId: string; campaignTitle: string; amountPerPerson: number; partySize: number }) => {
-      if (!business) return;
-      await supabase.from('reservations').update({ status: 'completed' }).eq('id', reservationId);
-      // El importe ahora lo confirma el negocio. Antes se adivinaba con
-      // parseFloat(price_text): "$1.500" se convertía en 1.5 y el ingreso
-      // registrado quedaba mil veces por debajo del real.
-      if (amountPerPerson > 0) {
-        await supabase.from('business_transactions').insert({
-          business_id: business.id, type: 'income',
-          amount: amountPerPerson * partySize,
-          description: `💰 ${campaignTitle} (x${partySize})`,
-          category: 'promo',
-        });
-      }
+    mutationFn: async ({ reservationId, amountPerPerson }: { reservationId: string; amountPerPerson: number }) => {
+      const { data, error } = await supabase.rpc('confirm_reservation_attendance', {
+        p_reservation_id: reservationId,
+        p_amount_per_person: amountPerPerson,
+      });
+      if (error) throw error;
+      const res = data as { ok: boolean; error?: string };
+      if (!res.ok) throw new Error(res.error ?? 'No se pudo confirmar la asistencia');
     },
-    onSuccess: () => {
+    onMutate: () => setActionError(''),
+    onSuccess: () => { void exito(); },
+    onError: (err: any) => { void hapticError(); setActionError(err?.message ?? 'No se pudo confirmar la asistencia'); },
+    // Aun si falló (p. ej. "ya fue procesada") se refresca: la lista vieja
+    // es justamente la que hizo que se intentara dos veces.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['pending_reservations'] });
       queryClient.invalidateQueries({ queryKey: ['biz_transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['biz_finance_summary'] });
       queryClient.invalidateQueries({ queryKey: ['business_stats'] });
+      queryClient.invalidateQueries({ queryKey: ['business_reservations'] });
     },
   });
 
   const rejectReservation = useMutation({
-    mutationFn: async (id: string) => { await supabase.from('reservations').update({ status: 'cancelled' }).eq('id', id); },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['pending_reservations'] }); queryClient.invalidateQueries({ queryKey: ['business_stats'] }); },
+    mutationFn: async (id: string) => {
+      // .select() para enterarse si no cambió nada (RLS o una reserva que ya
+      // estaba cerrada): antes el error se descartaba y la tarjeta volvía.
+      const rows = await sb(supabase.from('reservations').update({ status: 'cancelled' }).eq('id', id).eq('status', 'confirmed').select('id'));
+      if (!rows?.length) throw new Error('La reserva ya no estaba pendiente');
+    },
+    onMutate: () => setActionError(''),
+    onError: (err: any) => { void hapticError(); setActionError(err?.message ?? 'No se pudo rechazar la reserva'); },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['pending_reservations'] });
+      queryClient.invalidateQueries({ queryKey: ['business_stats'] });
+      queryClient.invalidateQueries({ queryKey: ['business_reservations'] });
+    },
   });
 
-  const { refreshProfile } = useAuth();
+  const busyId = approveReservation.isPending
+    ? approveReservation.variables?.reservationId
+    : rejectReservation.isPending ? rejectReservation.variables : undefined;
 
   if (isLoading) return <PageSpinner />;
+
+  // Un error al leer el negocio NO quiere decir que no exista. Antes caía en
+  // la rama de abajo y ofrecía "Crear mi negocio": así se creaban duplicados.
+  if (businessError) {
+    return (
+      <div className="max-w-lg mx-auto">
+        <QueryState
+          isLoading={false}
+          error={businessError}
+          onRetry={() => { void refetchBusiness(); }}
+          isRetrying={fetchingBusiness}
+        >
+          {null}
+        </QueryState>
+      </div>
+    );
+  }
 
   if (!business) {
     return (
@@ -132,8 +182,8 @@ export default function NegocioDashboard() {
         <Link href="/negocio/nuevo" className="w-full py-3.5 bg-accent-500 text-white rounded-xl font-semibold shadow-md text-center text-lg">
           🚀 Crear mi negocio
         </Link>
-        <button onClick={async () => { await refreshProfile(); queryClient.invalidateQueries({ queryKey: ['business', 'me'] }); }}
-          className="mt-3 text-faint text-xs">¿Ya lo creaste? Reintentar</button>
+        <button onClick={() => { void queryClient.invalidateQueries({ queryKey: MY_BUSINESS_KEY }); }}
+          className="mt-3 min-h-[44px] px-4 text-faint text-xs">¿Ya lo creaste? Reintentar</button>
       </div>
     );
   }
@@ -168,40 +218,16 @@ export default function NegocioDashboard() {
       )}
 
       {/*
-        Verificación.
-
-        El sello no lo da nadie a mano: se gana cuando varias personas
-        DISTINTAS canjean una promo en el local. Mostrar cuánto falta —y no
-        un "verificate" a secas— convierte la etiqueta en algo accionable:
-        lo que hay que hacer es conseguir clientes, que es lo que el negocio
-        quiere hacer igual.
+        Visibilidad y verificación (024): el negocio paga para aparecer.
+        Prueba de 30 días → plan pago. Sin pago, 3 días de gracia y se oculta
+        solo. El dueño tiene que verlo ANTES de que sus clientes dejen de
+        encontrarlo, no enterarse por ellos.
       */}
-      {business.status === 'active' && limits && !limits.verification?.verified && (
-        <div className="mx-4 mb-3 rounded-2xl border border-line bg-surface p-3.5 shadow-sm">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <p className="text-sm font-bold text-ink">Sin verificar todavía</p>
-            <span className="text-[0.6rem] font-medium px-2 py-0.5 rounded-full bg-subtle text-muted">
-              {limits.verification.people_so_far} de {limits.verification.people_needed}
-            </span>
-          </div>
+      {business.status === 'active' && <EstadoVisibilidad businessId={business.id} verified={business.is_verified} />}
 
-          <div className="h-1.5 rounded-full bg-subtle overflow-hidden mb-2">
-            <div
-              className="h-full bg-brand-500 rounded-full transition-all"
-              style={{ width: `${Math.min(100, (limits.verification.people_so_far / limits.verification.people_needed) * 100)}%` }}
-            />
-          </div>
-
-          <p className="text-xs text-muted leading-relaxed">
-            {limits.verification.people_missing === 1
-              ? 'Falta que 1 persona más canjee una promo en tu local y se verifica solo.'
-              : `Faltan ${limits.verification.people_missing} personas más canjeando una promo en tu local y se verifica solo.`}
-          </p>
-          <p className="text-[0.65rem] text-faint mt-1.5">
-            Mientras tanto: hasta {limits.campaigns.max} promos activas y no podés destacarlas en la portada.
-          </p>
-        </div>
-      )}
+      <div className="px-4 pb-4">
+        <NegocioHub businessId={business.id} badges={{ pedidos: pedidosNuevos ?? 0 }} />
+      </div>
 
       {/* Stats */}
       <div className="grid grid-cols-4 gap-2 px-4 pb-4">
@@ -292,6 +318,9 @@ export default function NegocioDashboard() {
       {/* Pending Reservations */}
       <div className="px-4 pb-4">
         <h2 className="font-display font-bold text-sm mb-2">🔔 Reservas por aprobar</h2>
+        {actionError && (
+          <p role="alert" className="text-xs text-red-600 bg-red-50 dark:bg-red-500/15 dark:text-red-300 rounded-xl px-3 py-2 mb-2 break-words">⚠️ {actionError}</p>
+        )}
         {!pendingReservations?.length ? (
           <div className="text-center py-8 bg-canvas/50 rounded-2xl border border-dashed border-line-strong">
             <p className="text-3xl mb-1">✅</p>
@@ -303,13 +332,15 @@ export default function NegocioDashboard() {
               <PendingReservationCard
                 key={r.id}
                 reservation={r}
-                onApprove={(amountPerPerson) => approveReservation.mutate({
-                  reservationId: r.id,
-                  campaignTitle: r.campaign?.title ?? 'Promo',
-                  amountPerPerson,
-                  partySize: r.party_size,
-                })}
-                onReject={() => rejectReservation.mutate(r.id)}
+                busy={busyId === r.id}
+                disabled={approveReservation.isPending || rejectReservation.isPending}
+                onApprove={(amountPerPerson) => approveReservation.mutate({ reservationId: r.id, amountPerPerson })}
+                onReject={() => {
+                  void aviso();
+                  if (confirm(`¿Rechazar la reserva de ${r.user?.full_name ?? 'este cliente'}? Se le cancela y no se puede deshacer.`)) {
+                    rejectReservation.mutate(r.id);
+                  }
+                }}
               />
             ))}
           </div>
@@ -335,10 +366,14 @@ export default function NegocioDashboard() {
  */
 function PendingReservationCard({
   reservation: r,
+  busy,
+  disabled,
   onApprove,
   onReject,
 }: {
   reservation: any;
+  busy: boolean;
+  disabled: boolean;
   onApprove: (amountPerPerson: number) => void;
   onReject: () => void;
 }) {
@@ -370,7 +405,8 @@ function PendingReservationCard({
           value={amount}
           onChange={e => setAmount(e.target.value)}
           placeholder="0"
-          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-line-strong text-xs outline-none focus:border-accent-400"
+          aria-label="Importe por persona"
+          className="flex-1 min-w-0 px-2.5 py-2 rounded-lg border border-line-strong text-xs outline-none focus:border-accent-400"
         />
         {total > 0 && (
           <span className="text-[0.65rem] font-bold text-green-600 shrink-0">{formatMoney(total)}</span>
@@ -380,15 +416,18 @@ function PendingReservationCard({
       <div className="flex gap-2">
         <button
           onClick={() => onApprove(parsed)}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-green-500 text-white rounded-xl text-xs font-bold active:scale-95 transition"
+          disabled={disabled}
+          className="flex-1 min-h-[44px] flex items-center justify-center gap-1.5 py-2 bg-green-500 text-white rounded-xl text-xs font-bold active:scale-95 transition disabled:opacity-50"
         >
-          <CheckCircle size={14} /> Confirmar asistencia
+          <CheckCircle size={14} /> {busy ? 'Confirmando...' : 'Confirmar asistencia'}
         </button>
         <button
           onClick={onReject}
-          className="flex items-center justify-center gap-1.5 px-4 py-2 bg-red-50 text-red-500 dark:bg-red-500/15 dark:text-red-300 rounded-xl text-xs font-bold active:scale-95 transition"
+          disabled={disabled}
+          aria-label="Rechazar reserva"
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-1.5 px-4 py-2 bg-red-50 text-red-500 dark:bg-red-500/15 dark:text-red-300 rounded-xl text-xs font-bold active:scale-95 transition disabled:opacity-50"
         >
-          <XCircle size={14} /> ✖️
+          <XCircle size={14} />
         </button>
       </div>
     </div>
@@ -416,5 +455,58 @@ function QuotaBar({ label, used, max }: { label: string; used: number; max: numb
         </div>
       )}
     </div>
+  );
+}
+
+
+interface Listing {
+  visible: boolean; listed_until: string | null; in_trial: boolean;
+  trial_ends_at: string | null; paid: boolean; suspended: boolean;
+}
+
+/** Tarjeta de estado: visible / en prueba / en gracia / oculto por falta de pago. */
+function EstadoVisibilidad({ businessId, verified }: { businessId: string; verified: boolean }) {
+  const { data } = useQuery({
+    queryKey: ['negocio', 'listing', businessId],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('business_listing_status', { p_business_id: businessId });
+      if (error) throw error;
+      return data as Listing;
+    },
+    staleTime: 60_000,
+  });
+  if (!data || (data.paid && verified && data.visible)) return null;
+
+  const dias = (iso: string | null) =>
+    iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000)) : 0;
+
+  let tono = 'border-line bg-surface';
+  let titulo = 'Verificá tu negocio con un plan';
+  let texto = 'Sello de verificado, más promos activas y destacadas en la portada.';
+
+  if (!data.visible) {
+    tono = 'border-red-200 bg-red-50 dark:border-red-500/30 dark:bg-red-500/10';
+    titulo = '🔒 Tu negocio no se está mostrando';
+    texto = 'Tus clientes no te encuentran. Elegí un plan y volvés a aparecer al instante.';
+  } else if (data.in_trial) {
+    const d = dias(data.trial_ends_at);
+    tono = d <= 3 ? 'border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10' : tono;
+    titulo = d <= 1 ? '⏰ Tu prueba gratis termina mañana' : `🎁 Prueba gratis: te quedan ${d} días`;
+    texto = 'Para seguir apareciendo después, elegí un plan. Incluye el sello de verificado.';
+  } else if (!data.paid) {
+    tono = 'border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10';
+    titulo = `⏰ En ${dias(data.listed_until)} días tu negocio deja de aparecer`;
+    texto = 'No pudimos cobrar tu plan. Revisá tu medio de pago o elegí uno nuevo.';
+  }
+
+  return (
+    <Link href="/negocio/plan/"
+      className={`mx-4 mb-3 flex items-center gap-3 min-h-[56px] rounded-2xl border p-3.5 shadow-sm active:scale-[0.99] transition ${tono}`}>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-bold text-ink">{titulo}</p>
+        <p className="text-xs text-muted">{texto}</p>
+      </div>
+      <span className="text-brand-500 text-lg" aria-hidden>›</span>
+    </Link>
   );
 }

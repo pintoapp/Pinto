@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQueryClient } from '@tanstack/react-query';
 import { decodeReservationQR } from '@/lib/qr';
+import { exito, error as hapticError, aviso } from '@/lib/haptics';
 
 /**
  * Validación de reservas en el mostrador.
@@ -17,9 +18,10 @@ import { decodeReservationQR } from '@/lib/qr';
  * app escribía en loyalty_stamps, "Mis tarjetas" del usuario estaba siempre
  * vacía por más que visitara el local.
  *
- * El lector usa BarcodeDetector, que viene en el WebView de Chrome de Android.
- * Cuando no está disponible (o el usuario no da permiso de cámara) queda la
- * carga manual del código de 8 caracteres, así la función sirve igual.
+ * El lector usa BarcodeDetector cuando existe (Chrome de Android). En iOS
+ * Safari y en Firefox no existe: ahí se decodifica el cuadro con jsQR
+ * sobre un <canvas> (se carga solo si hace falta). Y si no hay cámara o
+ * permiso, queda la carga manual del código de 8 caracteres.
  */
 
 interface CheckinResult {
@@ -56,16 +58,28 @@ export default function CheckinPage() {
   const queryClient = useQueryClient();
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const scanLoopRef = useRef<number | null>(null);
+  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyRef = useRef(false);
+  // Mientras se pide permiso de cámara (puede tardar lo que el usuario
+  // tarde en tocar "Permitir"), un segundo toque abría OTRO stream y el
+  // primero quedaba con la luz de la cámara prendida para siempre.
+  const startingRef = useRef(false);
+  const mountedRef = useRef(true);
+  // Un QR rechazado se volvía a mandar cada 1,5 s mientras siguiera
+  // enfrente de la cámara: el mostrador veía el mismo error en loop y la
+  // base recibía un RPC por vez. Se recuerda el último código leído.
+  const lastCodeRef = useRef<{ code: string; at: number } | null>(null);
 
   const [scanning, setScanning] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [manualCode, setManualCode] = useState('');
   const [result, setResult] = useState<CheckinResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [lastStampId, setLastStampId] = useState<string | null>(null);
+  const [redeeming, setRedeeming] = useState(false);
   // Lo que define el descuento es el grupo que se PRESENTÓ, no el que
   // reservó. El mostrador tiene que poder corregirlo.
   const [partySize, setPartySize] = useState('');
@@ -76,20 +90,30 @@ export default function CheckinPage() {
   const partySizeRef = useRef('');
 
   const stopCamera = useCallback(() => {
-    if (scanLoopRef.current !== null) {
-      cancelAnimationFrame(scanLoopRef.current);
-      scanLoopRef.current = null;
+    if (scanTimerRef.current !== null) {
+      clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
     }
     streamRef.current?.getTracks().forEach(t => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
-    setScanning(false);
+    if (mountedRef.current) setScanning(false);
   }, []);
 
-  const submitCode = useCallback(async (rawCode: string) => {
+  const submitCode = useCallback(async (rawCode: string, fromCamera = false) => {
     const code = decodeReservationQR(rawCode);
+    if (fromCamera) {
+      // El mismo QR dentro de los 6 s siguientes se ignora: ya se mostró
+      // el resultado. Si el negocio quiere reintentar, lo aleja y lo vuelve
+      // a acercar (o usa el código manual).
+      const key = code ?? rawCode;
+      const last = lastCodeRef.current;
+      if (last && last.code === key && Date.now() - last.at < 6000) return;
+      lastCodeRef.current = { code: key, at: Date.now() };
+    }
     if (!code) {
       setResult({ ok: false, error: 'El código no tiene el formato de Pintó' });
+      if (fromCamera) void aviso();
       return;
     }
     if (busyRef.current) return;
@@ -102,82 +126,150 @@ export default function CheckinPage() {
       });
       if (error) throw error;
       const res = data as CheckinResult;
+      if (!mountedRef.current) return;
       setResult(res);
       setLastStampId(res.stamps?.stamp_id ?? null);
       if (res.ok) {
+        void exito();
         stopCamera();
         queryClient.invalidateQueries({ queryKey: ['pending_reservations'] });
         queryClient.invalidateQueries({ queryKey: ['business_stats'] });
         queryClient.invalidateQueries({ queryKey: ['business_reservations'] });
+      } else {
+        void hapticError();
       }
     } catch (err: any) {
-      setResult({ ok: false, error: err?.message ?? 'No se pudo validar la reserva' });
+      void hapticError();
+      if (mountedRef.current) setResult({ ok: false, error: err?.message ?? 'No se pudo validar la reserva' });
     } finally {
-      setSubmitting(false);
-      // Pequeña espera para no releer el mismo QR en el siguiente frame
-      setTimeout(() => { busyRef.current = false; }, 1500);
+      if (mountedRef.current) setSubmitting(false);
+      busyRef.current = false;
     }
   }, [queryClient, stopCamera]);
 
   const startCamera = useCallback(async () => {
+    if (startingRef.current || streamRef.current) return;
     setCameraError('');
     setResult(null);
+    lastCodeRef.current = null;
 
-    if (typeof window === 'undefined' || !window.BarcodeDetector) {
-      setCameraError('Este dispositivo no puede leer QR desde la app. Usá el código manual.');
-      return;
-    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraError('No hay acceso a la cámara. Usá el código manual.');
       return;
     }
 
+    startingRef.current = true;
+    setStarting(true);
     try {
+      // Detector: el nativo si está; si no, jsQR (import dinámico para no
+      // sumarlo al bundle de quien tiene BarcodeDetector).
+      let detect: (video: HTMLVideoElement) => Promise<string | null>;
+      if (typeof window !== 'undefined' && window.BarcodeDetector) {
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        detect = async (video) => {
+          const codes = await detector.detect(video);
+          return codes[0]?.rawValue ?? null;
+        };
+      } else {
+        const jsQR = (await import('jsqr')).default;
+        detect = async (video) => {
+          const w = video.videoWidth, h = video.videoHeight;
+          if (!w || !h) return null;
+          // Se reduce el cuadro: jsQR en un 1080p tarda demasiado en un
+          // teléfono modesto, y para un QR en pantalla sobra con 480 px.
+          const scale = Math.min(1, 480 / Math.max(w, h));
+          const cw = Math.round(w * scale), ch = Math.round(h * scale);
+          const canvas = canvasRef.current ?? (canvasRef.current = document.createElement('canvas'));
+          if (canvas.width !== cw) canvas.width = cw;
+          if (canvas.height !== ch) canvas.height = ch;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return null;
+          ctx.drawImage(video, 0, 0, cw, ch);
+          const img = ctx.getImageData(0, 0, cw, ch);
+          return jsQR(img.data, cw, ch, { inversionAttempts: 'dontInvert' })?.data ?? null;
+        };
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment' },
         audio: false,
       });
+      // Si mientras se esperaba el permiso la pantalla se cerró, el stream
+      // que llega tarde se apaga acá: si no, la cámara quedaba encendida.
+      if (!mountedRef.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
+      if (!mountedRef.current || streamRef.current !== stream) return;
       setScanning(true);
 
-      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-
+      // ~8 cuadros por segundo. Con requestAnimationFrame se analizaban 60
+      // por segundo: batería y temperatura sin ganar nada en la lectura.
+      const FRAME_MS = 125;
       const tick = async () => {
-        if (!videoRef.current || !streamRef.current) return;
-        try {
-          const codes = await detector.detect(videoRef.current);
-          if (codes.length > 0 && !busyRef.current) {
-            await submitCode(codes[0].rawValue);
-          }
-        } catch { /* frame no legible, se sigue */ }
-        if (streamRef.current) scanLoopRef.current = requestAnimationFrame(() => { void tick(); });
+        const video = videoRef.current;
+        if (!video || streamRef.current !== stream) return;
+        if (!busyRef.current && video.readyState >= 2) {
+          try {
+            const raw = await detect(video);
+            if (raw && streamRef.current === stream) await submitCode(raw, true);
+          } catch { /* frame no legible, se sigue */ }
+        }
+        if (streamRef.current === stream) {
+          scanTimerRef.current = setTimeout(() => { void tick(); }, FRAME_MS);
+        }
       };
-      scanLoopRef.current = requestAnimationFrame(() => { void tick(); });
+      scanTimerRef.current = setTimeout(() => { void tick(); }, FRAME_MS);
     } catch (err: any) {
-      setCameraError(
-        err?.name === 'NotAllowedError'
-          ? 'No diste permiso de cámara. Podés cargar el código a mano.'
-          : 'No se pudo abrir la cámara. Cargá el código a mano.',
-      );
+      if (mountedRef.current) {
+        setCameraError(
+          err?.name === 'NotAllowedError'
+            ? 'No diste permiso de cámara. Podés cargar el código a mano.'
+            : 'No se pudo abrir la cámara. Cargá el código a mano.',
+        );
+      }
       stopCamera();
+    } finally {
+      startingRef.current = false;
+      if (mountedRef.current) setStarting(false);
     }
   }, [submitCode, stopCamera]);
 
-  useEffect(() => stopCamera, [stopCamera]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopCamera();
+    };
+  }, [stopCamera]);
+
+  // La pestaña en segundo plano no necesita la cámara prendida.
+  useEffect(() => {
+    const onHide = () => { if (document.hidden) stopCamera(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => document.removeEventListener('visibilitychange', onHide);
+  }, [stopCamera]);
 
   const redeemReward = async () => {
-    if (!lastStampId) return;
-    const { data, error } = await supabase.rpc('redeem_loyalty_card', { p_stamp_id: lastStampId });
-    if (error) { setResult({ ok: false, error: error.message }); return; }
-    const res = data as { ok: boolean; error?: string; reward?: string };
-    setResult(res.ok
-      ? { ok: true, user_name: result?.user_name, stamps: null }
-      : { ok: false, error: res.error });
-    setLastStampId(null);
+    if (!lastStampId || redeeming) return;
+    setRedeeming(true);
+    try {
+      const { data, error } = await supabase.rpc('redeem_loyalty_card', { p_stamp_id: lastStampId });
+      if (error) { setResult({ ok: false, error: error.message }); return; }
+      const res = data as { ok: boolean; error?: string; reward?: string };
+      setResult(res.ok
+        ? { ok: true, user_name: result?.user_name, stamps: null }
+        : { ok: false, error: res.error });
+      if (res.ok) void exito();
+      setLastStampId(null);
+    } finally {
+      setRedeeming(false);
+    }
   };
 
   if (!user) {
@@ -191,7 +283,7 @@ export default function CheckinPage() {
   return (
     <div className="max-w-lg mx-auto pb-24">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => { stopCamera(); router.back(); }} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint">
+        <button onClick={() => { stopCamera(); router.back(); }} aria-label="Volver" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint">
           <ArrowLeft size={20} />
         </button>
         <div>
@@ -242,8 +334,8 @@ export default function CheckinPage() {
                       />
                     </div>
                     {result.stamps.ready && (
-                      <button onClick={redeemReward} disabled={!lastStampId}
-                        className="mt-3 w-full flex items-center justify-center gap-2 py-2 bg-yellow-400 text-yellow-900 rounded-xl text-xs font-bold disabled:opacity-50">
+                      <button onClick={redeemReward} disabled={!lastStampId || redeeming}
+                        className="mt-3 w-full min-h-[44px] flex items-center justify-center gap-2 py-2 bg-yellow-400 text-yellow-900 rounded-xl text-xs font-bold disabled:opacity-50">
                         <Gift size={14} /> Canjear: {result.stamps.reward}
                       </button>
                     )}
@@ -251,7 +343,7 @@ export default function CheckinPage() {
                 )}
               </>
             ) : (
-              <p className="text-sm font-medium text-red-700">⚠️ {result.error}</p>
+              <p className="text-sm font-medium text-red-700 break-words">⚠️ {result.error}</p>
             )}
           </div>
         )}
@@ -267,7 +359,7 @@ export default function CheckinPage() {
           {!scanning && (
             <div className="absolute inset-0 flex flex-col items-center justify-center text-white/70 gap-3 px-6 text-center">
               <CameraOff size={36} />
-              <p className="text-xs">{cameraError || 'La cámara está apagada'}</p>
+              <p className="text-xs">{cameraError || (starting ? 'Abriendo la cámara…' : 'La cámara está apagada')}</p>
             </div>
           )}
           {scanning && (
@@ -278,10 +370,11 @@ export default function CheckinPage() {
         </div>
 
         <button
-          onClick={() => (scanning ? stopCamera() : startCamera())}
-          className="w-full flex items-center justify-center gap-2 py-3 bg-accent-500 text-white font-semibold rounded-xl active:scale-[0.98] transition"
+          onClick={() => (scanning ? stopCamera() : void startCamera())}
+          disabled={starting}
+          className="w-full min-h-[48px] flex items-center justify-center gap-2 py-3 bg-accent-500 text-white font-semibold rounded-xl active:scale-[0.98] transition disabled:opacity-60"
         >
-          <Camera size={18} /> {scanning ? 'Detener cámara' : 'Escanear QR'}
+          <Camera size={18} /> {scanning ? 'Detener cámara' : starting ? 'Abriendo…' : 'Escanear QR'}
         </button>
 
         {/* Carga manual */}
@@ -300,7 +393,8 @@ export default function CheckinPage() {
               value={partySize}
               onChange={e => { setPartySize(e.target.value); partySizeRef.current = e.target.value; }}
               placeholder="auto"
-              className="w-20 px-2.5 py-1.5 rounded-lg border border-line-strong text-sm text-center outline-none focus:border-accent-400"
+              aria-label="Cantidad de personas que vinieron"
+              className="w-20 px-2.5 py-2 rounded-lg border border-line-strong text-sm text-center outline-none focus:border-accent-400"
             />
             <span className="text-[0.65rem] text-faint">vacío = lo reservado</span>
           </div>
@@ -309,6 +403,7 @@ export default function CheckinPage() {
               value={manualCode}
               onChange={e => setManualCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
               placeholder="AB2C3D4E"
+              aria-label="Código de la reserva"
               autoCapitalize="characters"
               autoCorrect="off"
               spellCheck={false}
@@ -317,7 +412,7 @@ export default function CheckinPage() {
             <button
               onClick={() => { void submitCode(manualCode); setManualCode(''); }}
               disabled={manualCode.length !== 8 || submitting}
-              className="px-5 py-2.5 bg-gray-900 text-white rounded-xl text-sm font-semibold disabled:opacity-40"
+              className="min-h-[44px] px-5 py-2.5 bg-ink text-surface rounded-xl text-sm font-semibold disabled:opacity-40"
             >
               {submitting ? '...' : 'Validar'}
             </button>

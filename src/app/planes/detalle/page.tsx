@@ -13,10 +13,10 @@ import Link from 'next/link';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
-import { tap } from '@/lib/haptics';
 import { compartirPlan } from '@/lib/compartir';
-import { exito } from '@/lib/haptics';
+import { tap, exito, error as hapticoError } from '@/lib/haptics';
 import { useBlockedIds } from '@/lib/blocks';
+import { useUserLocation } from '@/lib/geolocation';
 
 function PlanDetailInner() {
   const searchParams = useSearchParams();
@@ -27,6 +27,9 @@ function PlanDetailInner() {
   const [joinMsg, setJoinMsg] = useState('');
   const [showJoinForm, setShowJoinForm] = useState(false);
   const [joinError, setJoinError] = useState('');
+  // Errores de las acciones del creador / miembro (aceptar, cancelar, salir).
+  const [actionError, setActionError] = useState('');
+  const [shareError, setShareError] = useState('');
 
   const { data: plan, isLoading, error: planError, refetch: refetchPlan, isFetching: fetchingPlan } = useQuery({
     queryKey: ['plan', id],
@@ -36,7 +39,8 @@ function PlanDetailInner() {
         .from('social_plans')
         .select(`*, creator:profiles!creator_id(id, full_name, avatar_url, reputation_score, bio, birth_year, show_age,
                     plans_created_count, plans_joined_count, interests_text, zone:zones(name)),
-                  campaign:campaigns(id, title, short_description, business:businesses(name, address)),
+                  campaign:campaigns(id, title, short_description, valid_weekdays, valid_from_time, valid_until_time, terms,
+                    business:businesses(name, address)),
                   category:plan_categories(name, emoji)`)
         .eq('id', id).single());
       return data;
@@ -92,6 +96,7 @@ function PlanDetailInner() {
   const { data: campaignTiers } = useCampaignTiers(plan?.campaign_id);
 
   const { isBlocked } = useBlockedIds();
+  const { location: myLocation, loading: locating, requestLocation } = useUserLocation();
   const isMember = members?.some((m: any) => m.user_id === user?.id);
   const isCreator = plan?.creator_id === user?.id;
 
@@ -135,36 +140,116 @@ function PlanDetailInner() {
     onError: (err: any) => setJoinError(err?.message ?? 'No se pudo enviar la solicitud'),
   });
 
+  /**
+   * Aceptar / rechazar va por RPC (022_fixes_planes.sql).
+   *
+   * Antes eran tres requests sueltos sin mirar errores y el cupo se contaba
+   * en el cliente: dos aceptaciones a la vez pasaban el máximo, y si el
+   * insert del miembro fallaba la solicitud quedaba "aceptada" con la
+   * persona afuera. La función bloquea la fila del plan, controla el cupo y
+   * hace todo en una transacción; el estado open/full lo mantiene un trigger.
+   */
   const handleRequest = useMutation({
     mutationFn: async ({ requestId, accept }: { requestId: string; accept: boolean }) => {
-      const req = requests?.find((r: any) => r.id === requestId) as any;
-      if (!req) return;
-
-      await supabase.from('social_plan_requests').update({
-        status: accept ? 'accepted' : 'rejected',
-        responded_at: new Date().toISOString(),
-      }).eq('id', requestId);
-
-      if (accept) {
-        await supabase.from('social_plan_members').insert({
-          plan_id: id, user_id: req.user_id, role: 'member',
-        });
-
-        // Check if plan is full
-        const { count } = await supabase.from('social_plan_members')
-          .select('id', { count: 'exact' }).eq('plan_id', id);
-        if (count && plan?.max_members && count >= plan.max_members) {
-          await supabase.from('social_plans').update({ status: 'full' }).eq('id', id);
-        }
+      const { error } = await supabase.rpc(accept ? 'accept_plan_request' : 'reject_plan_request', {
+        p_request_id: requestId,
+      });
+      if (error) {
+        // 23514 / 42501 traen un mensaje escrito para la persona.
+        if ((error.code === '23514' || error.code === '42501') && error.message) throw new Error(error.message);
+        throw new Error(accept ? 'No se pudo aceptar la solicitud. Probá de nuevo.' : 'No se pudo rechazar la solicitud. Probá de nuevo.');
       }
     },
-    onSuccess: () => {
-      void exito();
+    onMutate: () => setActionError(''),
+    onSuccess: () => { void exito(); },
+    onError: (err: Error) => {
+      void hapticoError();
+      setActionError(err.message);
+    },
+    // También al fallar: si la solicitud ya estaba respondida o el plan se
+    // llenó, la lista tiene que reflejarlo.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['plan_requests', id] });
       queryClient.invalidateQueries({ queryKey: ['plan_members', id] });
       queryClient.invalidateQueries({ queryKey: ['plan', id] });
     },
   });
+
+  const cancelPlan = useMutation({
+    mutationFn: async () => {
+      if (!id) return;
+      const { error } = await supabase.from('social_plans').update({ status: 'cancelled' }).eq('id', id);
+      if (error) throw new Error('No se pudo cancelar el plan. Probá de nuevo.');
+    },
+    onMutate: () => setActionError(''),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['plan', id] });
+      queryClient.invalidateQueries({ queryKey: ['social_plans'] });
+      queryClient.invalidateQueries({ queryKey: ['my_created_plans'] });
+    },
+    onError: (err: Error) => { void hapticoError(); setActionError(err.message); },
+  });
+
+  const leavePlan = useMutation({
+    mutationFn: async () => {
+      if (!id || !user) return;
+      const { error } = await supabase.from('social_plan_members').delete().eq('plan_id', id).eq('user_id', user.id);
+      if (error) throw new Error('No se pudo salir del plan. Probá de nuevo.');
+    },
+    onMutate: () => setActionError(''),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['plan_members', id] });
+      queryClient.invalidateQueries({ queryKey: ['plan', id] });
+      queryClient.invalidateQueries({ queryKey: ['my_joined_plans'] });
+    },
+    onError: (err: Error) => { void hapticoError(); setActionError(err.message); },
+  });
+
+  /**
+   * "Avisarle a alguien dónde voy".
+   *
+   * Antes se esperaba la geolocalización (hasta 5 s) y DESPUÉS se hacía
+   * window.open: en iPhone eso ya no cuenta como gesto del usuario y la
+   * ventana se bloquea sin avisar. navigator.share tiene la misma regla.
+   * Ahora todo es sincrónico dentro del toque: la ubicación sale de
+   * useUserLocation (que ya la tiene si el permiso estaba dado) y se usa la
+   * hoja nativa de compartir; si no existe, se abre WhatsApp en el acto.
+   */
+  const avisarDondeVoy = () => {
+    if (!plan) return;
+    setShareError('');
+
+    const locationUrl = myLocation
+      ? `https://www.google.com/maps?q=${myLocation.lat},${myLocation.lng}`
+      : plan.meeting_point
+        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(plan.meeting_point)}`
+        : '';
+
+    const planDate = new Date(plan.plan_date + 'T00:00:00').toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+    const texto =
+      `🛡️ ¡Hola! Voy a una juntada que organicé por Pintó y te quiero compartir dónde voy a estar por las dudas:\n\n` +
+      `📋 Plan: ${plan.title}\n` +
+      `📅 Cuándo: ${planDate}${plan.plan_time ? ` a las ${plan.plan_time.slice(0, 5)}` : ''}\n` +
+      `📍 Dónde: ${plan.meeting_point || 'Sin punto fijo'}\n` +
+      `👥 Con ${memberCount || 1} personas\n\n` +
+      `🗺️ ${myLocation ? 'Mi ubicación actual' : 'Punto de encuentro'}: ${locationUrl || 'No disponible'}\n\n` +
+      `Si no te aviso que llegué bien, llamame 💛`;
+
+    const abrirWhatsApp = () => {
+      const w = window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
+      if (!w) setShareError('El navegador bloqueó la ventana. Permití ventanas emergentes para Pintó y probá de nuevo.');
+    };
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      navigator.share({ text: texto }).catch((err: DOMException) => {
+        // Cerrar la hoja no es un error.
+        if (err?.name === 'AbortError') return;
+        abrirWhatsApp();
+      });
+      return;
+    }
+    abrirWhatsApp();
+  };
 
   // `if (!id || isLoading)` giraba para siempre cuando faltaba el id: la
   // query está deshabilitada (enabled: !!id), así que isLoading es false y
@@ -197,7 +282,7 @@ function PlanDetailInner() {
   return (
     <div className="max-w-lg mx-auto pb-24">
       <div className="sticky top-0 z-10 flex items-center gap-3 px-4 py-3 glass">
-        <button onClick={() => router.back()} className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
+        <button onClick={() => router.back()} aria-label="Volver" className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
         <h2 className="font-display font-bold truncate">{plan.title}</h2>
       </div>
 
@@ -219,8 +304,20 @@ function PlanDetailInner() {
         )}
 
         {/* Cuánto beneficio tiene desbloqueado el grupo tal como está hoy */}
+        {/* Con las condiciones de la promo (días y horario): sin ellas el
+            grupo podía armar el plan un día en que el descuento no vale. */}
         {campaignTiers && campaignTiers.length > 0 && (
-          <OfferLadder tiers={campaignTiers} partySize={memberCount || 1} compact />
+          <OfferLadder
+            tiers={campaignTiers}
+            partySize={memberCount || 1}
+            conditions={plan.campaign ? {
+              valid_weekdays: (plan.campaign as { valid_weekdays?: number[] | null }).valid_weekdays,
+              valid_from_time: (plan.campaign as { valid_from_time?: string | null }).valid_from_time,
+              valid_until_time: (plan.campaign as { valid_until_time?: string | null }).valid_until_time,
+              terms: (plan.campaign as { terms?: string | null }).terms,
+            } : undefined}
+            compact
+          />
         )}
 
         {plan.description && <p className="text-sm text-muted leading-relaxed">{plan.description}</p>}
@@ -314,17 +411,39 @@ function PlanDetailInner() {
         {isCreator && requests && requests.length > 0 && (
           <div>
             <h3 className="font-semibold text-sm mb-2 text-brand-600">📬 Solicitudes ({requests.length})</h3>
+            {plan.max_members && memberCount >= plan.max_members && (
+              <p className="text-xs text-muted bg-canvas rounded-xl px-3 py-2 mb-2">
+                El plan está completo: para aceptar a alguien más subí el máximo de personas o esperá que se libere un lugar.
+              </p>
+            )}
             <div className="space-y-3">
-              {requests.map((req: any) => (
-                <ProfileCard
-                  key={req.id}
-                  profile={req.user}
-                  message={req.message}
-                  showActions
-                  onAccept={() => handleRequest.mutate({ requestId: req.id, accept: true })}
-                  onReject={() => handleRequest.mutate({ requestId: req.id, accept: false })}
-                />
-              ))}
+              {requests.map((req: any) => {
+                // Mientras una respuesta está en vuelo se traban todas: el
+                // cupo puede cambiar con la que se está procesando.
+                const ocupado = handleRequest.isPending;
+                const esta = ocupado && handleRequest.variables?.requestId === req.id;
+                return (
+                  <div key={req.id}>
+                    <ProfileCard profile={req.user} message={req.message} />
+                    <div className="flex gap-2 mt-1.5">
+                      <button
+                        onClick={() => handleRequest.mutate({ requestId: req.id, accept: false })}
+                        disabled={ocupado}
+                        className="flex-1 min-h-[44px] rounded-xl text-sm font-medium text-red-500 bg-surface border border-line disabled:opacity-50"
+                      >
+                        {esta && handleRequest.variables?.accept === false ? 'Rechazando...' : 'Rechazar'}
+                      </button>
+                      <button
+                        onClick={() => handleRequest.mutate({ requestId: req.id, accept: true })}
+                        disabled={ocupado}
+                        className="flex-1 min-h-[44px] rounded-xl text-sm font-semibold text-white bg-green-600 disabled:opacity-50"
+                      >
+                        {esta && handleRequest.variables?.accept === true ? 'Aceptando...' : 'Aceptar'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -333,35 +452,24 @@ function PlanDetailInner() {
           <div className="bg-gradient-to-br from-green-50 to-emerald-50 rounded-2xl p-4 border border-green-100">
             <h3 className="font-bold text-sm mb-1">🛡️ Juntada segura</h3>
             <p className="text-xs text-muted mb-3">¿Vas a una juntada con gente que no conocés? Mandále tu ubicación a alguien de confianza (tu pareja, un amigo, familiar) para que sepa dónde estás.</p>
+            {shareError && <p role="alert" className="text-xs text-red-500 mb-2">{shareError}</p>}
             <button
-              onClick={async () => {
-                let locationUrl = '';
-                if (plan.meeting_point) {
-                  locationUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(plan.meeting_point)}`;
-                }
-                try {
-                  const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
-                    navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 5000 })
-                  );
-                  locationUrl = `https://www.google.com/maps?q=${pos.coords.latitude},${pos.coords.longitude}`;
-                } catch { /* use meeting point fallback */ }
-
-                const planDate = new Date(plan.plan_date + 'T00:00:00').toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
-                const msg = encodeURIComponent(
-                  `🛡️ ¡Hola! Voy a una juntada que organicé por Pintó y te quiero compartir dónde voy a estar por las dudas:\n\n` +
-                  `📋 Plan: ${plan.title}\n` +
-                  `📅 Cuándo: ${planDate}${plan.plan_time ? ` a las ${plan.plan_time.slice(0, 5)}` : ''}\n` +
-                  `📍 Dónde: ${plan.meeting_point || 'Sin punto fijo'}\n` +
-                  `👥 Con ${memberCount || 1} personas\n\n` +
-                  `🗺️ Mi ubicación actual: ${locationUrl || 'No disponible'}\n\n` +
-                  `Si no te aviso que llegué bien, llamame 💛`
-                );
-                window.open(`https://wa.me/?text=${msg}`, '_blank');
-              }}
-              className="w-full flex items-center justify-center gap-2 py-2.5 bg-green-500 text-white font-bold rounded-xl text-sm active:scale-95 transition shadow-md"
+              onClick={avisarDondeVoy}
+              className="w-full flex items-center justify-center gap-2 min-h-[44px] py-2.5 bg-green-500 text-white font-bold rounded-xl text-sm active:scale-95 transition shadow-md"
             >
               📲 Avisarle a alguien dónde voy
             </button>
+            {/* La ubicación se pide en un toque aparte: esperarla dentro del
+                toque de compartir es lo que hacía que iOS bloqueara todo. */}
+            {!myLocation && (
+              <button
+                onClick={() => void requestLocation()}
+                disabled={locating}
+                className="w-full min-h-[44px] mt-1 text-xs text-green-700 dark:text-green-300 font-medium disabled:opacity-50"
+              >
+                {locating ? 'Buscando tu ubicación...' : '📍 Incluir mi ubicación actual en el aviso'}
+              </button>
+            )}
           </div>
         )}
 
@@ -401,28 +509,35 @@ function PlanDetailInner() {
           </Link>
         )}
 
+        {/* Errores de aceptar/rechazar/cancelar/salir: antes se ignoraban y
+            el botón parecía no hacer nada. */}
+        {actionError && (
+          <p role="alert" className="text-sm text-red-600 bg-red-50 dark:bg-red-500/15 dark:text-red-300 rounded-xl px-3 py-2">
+            {actionError}
+          </p>
+        )}
+
         {/* v3: Cancel plan (creator only) */}
         {isCreator && plan.status !== 'cancelled' && plan.status !== 'closed' && (
-          <button onClick={async () => {
+          <button onClick={() => {
             if (!confirm('¿Seguro que querés cancelar este plan? Se notificará a todos los miembros.')) return;
-            await supabase.from('social_plans').update({ status: 'cancelled' }).eq('id', id);
-            queryClient.invalidateQueries({ queryKey: ['plan', id] });
+            cancelPlan.mutate();
           }}
-            className="w-full py-2.5 bg-red-50 text-red-500 dark:bg-red-500/15 dark:text-red-300 font-medium rounded-xl text-sm border border-red-100 active:scale-95 transition">
-            ❌ Cancelar este plan
+            disabled={cancelPlan.isPending}
+            className="w-full min-h-[44px] py-2.5 disabled:opacity-50 bg-red-50 text-red-500 dark:bg-red-500/15 dark:text-red-300 font-medium rounded-xl text-sm border border-red-100 active:scale-95 transition">
+            {cancelPlan.isPending ? 'Cancelando...' : '❌ Cancelar este plan'}
           </button>
         )}
 
         {/* v3: Leave plan (members, not creator) */}
         {isMember && !isCreator && (
-          <button onClick={async () => {
+          <button onClick={() => {
             if (!confirm('¿Seguro que querés salir de este plan?')) return;
-            await supabase.from('social_plan_members').delete().eq('plan_id', id).eq('user_id', user!.id);
-            queryClient.invalidateQueries({ queryKey: ['plan_members', id] });
-            queryClient.invalidateQueries({ queryKey: ['plan', id] });
+            leavePlan.mutate();
           }}
-            className="w-full py-2.5 bg-canvas text-muted font-medium rounded-xl text-sm border border-line-strong active:scale-95 transition">
-            🚪 Salir del plan
+            disabled={leavePlan.isPending}
+            className="w-full min-h-[44px] py-2.5 disabled:opacity-50 bg-canvas text-muted font-medium rounded-xl text-sm border border-line-strong active:scale-95 transition">
+            {leavePlan.isPending ? 'Saliendo...' : '🚪 Salir del plan'}
           </button>
         )}
 

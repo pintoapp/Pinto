@@ -1,7 +1,0 @@
-<?xml version='1.0' encoding='utf-8'?>
-<resources>
-    <string name="app_name">Pintó</string>
-    <string name="title_activity_main">Pintó</string>
-    <string name="package_name">com.pinto.social</string>
-    <string name="custom_url_scheme">com.pinto.social</string>
-</resources>

@@ -3,31 +3,24 @@
 import { useState } from 'react';
 import { ArrowLeft, Plus, Gift, Edit } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { sb } from '@/lib/sb';
-import { PageSpinner } from '@/components/shared/PageSpinner';
+import { QueryState } from '@/components/shared/QueryState';
+import { useMyBusiness } from '@/lib/business';
+import { moderateAll } from '@/lib/moderation';
+import { exito, error as hapticError } from '@/lib/haptics';
 
 export default function FidelidadNegocioPage() {
   const router = useRouter();
-  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [showForm, setShowForm] = useState(false);
+  const [formError, setFormError] = useState('');
   const [form, setForm] = useState({ name: 'Tarjeta de Fidelidad', stamps_required: '5', reward: '' });
 
-  const { data: business } = useQuery({
-    queryKey: ['my_business_loyalty', user?.id],
-    queryFn: async () => {
-      // .single() tira error cuando el usuario todavía no creó su negocio;
-      // .maybeSingle() devuelve null, que es lo que espera el resto.
-      const data = await sb(supabase.from('businesses').select('id,name').eq('owner_user_id', user!.id).maybeSingle());
-      return data;
-    },
-    enabled: !!user,
-  });
+  const { business, isLoading: loadingBusiness, error: businessError } = useMyBusiness();
 
-  const { data: cards, isLoading } = useQuery({
+  const { data: cards, isLoading: loadingCards, error: cardsError, refetch, isFetching } = useQuery({
     queryKey: ['loyalty_cards', business?.id],
     queryFn: async () => {
       const { data, error } = await supabase.from('loyalty_cards')
@@ -46,38 +39,56 @@ export default function FidelidadNegocioPage() {
     enabled: !!business,
   });
 
+  // Antes el insert descartaba el error: el formulario se cerraba como si
+  // la tarjeta se hubiera creado (por ejemplo, con un plan que no incluye
+  // fidelidad) y la lista seguía vacía sin explicación.
   const createCard = useMutation({
     mutationFn: async () => {
-      if (!business) return;
-      await supabase.from('loyalty_cards').insert({
-        business_id: business.id, name: form.name,
-        stamps_required: parseInt(form.stamps_required) || 5, reward: form.reward,
-      });
+      if (!business) throw new Error('Primero necesitás crear tu negocio');
+      const stamps = parseInt(form.stamps_required);
+      if (!Number.isInteger(stamps) || stamps < 2 || stamps > 20) throw new Error('Los sellos necesarios van de 2 a 20');
+      if (!form.reward.trim()) throw new Error('Contá cuál es el premio');
+      const mod = moderateAll(form.name, form.reward);
+      if (!mod.ok) throw new Error(mod.reason);
+      const rows = await sb(supabase.from('loyalty_cards').insert({
+        business_id: business.id, name: form.name.trim() || 'Tarjeta de Fidelidad',
+        stamps_required: stamps, reward: form.reward.trim(),
+      }).select('id'));
+      if (!rows?.length) throw new Error('No se pudo crear la tarjeta');
     },
+    onMutate: () => setFormError(''),
     onSuccess: () => {
+      void exito();
       queryClient.invalidateQueries({ queryKey: ['loyalty_cards'] });
       setShowForm(false);
       setForm({ name: 'Tarjeta de Fidelidad', stamps_required: '5', reward: '' });
     },
+    onError: (err: any) => { void hapticError(); setFormError(err?.message ?? 'No se pudo crear la tarjeta'); },
   });
+
+  const isLoading = loadingBusiness || (!!business && loadingCards);
+  const queryError = businessError ?? cardsError;
 
   const inputClass = "w-full px-4 py-3 rounded-xl border border-line-strong bg-surface focus:border-brand-400 outline-none text-sm";
 
   return (
     <div className="max-w-lg mx-auto pb-8">
       <header className="flex items-center gap-3 px-4 pt-6 pb-4">
-        <button onClick={() => router.back()} className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
+        <button onClick={() => router.back()} aria-label="Volver" className="-m-1.5 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"><ArrowLeft size={20} /></button>
         <div className="flex-1">
           <h1 className="text-lg font-display font-bold">🎯 Programa de Fidelidad</h1>
           <p className="text-xs text-muted">Premiá a tus clientes frecuentes</p>
         </div>
-        <button onClick={() => setShowForm(true)} className="p-2 bg-brand-500 text-white rounded-xl"><Plus size={18} /></button>
+        {business && (
+          <button onClick={() => setShowForm(true)} aria-label="Nueva tarjeta" className="min-w-[44px] min-h-[44px] flex items-center justify-center bg-brand-500 text-white rounded-xl"><Plus size={18} /></button>
+        )}
       </header>
 
       {showForm && (
         <div className="px-4 mb-4">
           <div className="bg-surface rounded-2xl border border-line shadow-sm p-4 space-y-3">
             <h3 className="font-bold text-sm">✨ Nueva tarjeta</h3>
+            {formError && <p role="alert" className="text-xs text-red-600 bg-red-50 dark:bg-red-500/15 dark:text-red-300 rounded-lg px-3 py-2 break-words">⚠️ {formError}</p>}
             <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Nombre" className={inputClass} />
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -90,9 +101,9 @@ export default function FidelidadNegocioPage() {
               </div>
             </div>
             <div className="flex gap-2">
-              <button onClick={() => setShowForm(false)} className="flex-1 py-2.5 border border-line-strong rounded-xl text-sm">Cancelar</button>
+              <button onClick={() => { setShowForm(false); setFormError(''); }} className="flex-1 min-h-[44px] py-2.5 border border-line-strong rounded-xl text-sm">Cancelar</button>
               <button onClick={() => createCard.mutate()} disabled={!form.reward || createCard.isPending}
-                className="flex-1 py-2.5 bg-brand-500 text-white rounded-xl text-sm font-medium disabled:opacity-50">
+                className="flex-1 min-h-[44px] py-2.5 bg-brand-500 text-white rounded-xl text-sm font-medium disabled:opacity-50">
                 {createCard.isPending ? 'Creando...' : 'Crear'}
               </button>
             </div>
@@ -101,8 +112,14 @@ export default function FidelidadNegocioPage() {
       )}
 
       <div className="px-4 space-y-3">
-        {isLoading ? (
-          <PageSpinner fullScreen={false} />
+        {isLoading || queryError ? (
+          <QueryState isLoading={isLoading} error={queryError} onRetry={() => { void refetch(); }} isRetrying={isFetching}>{null}</QueryState>
+        ) : !business ? (
+          <div className="text-center py-16 text-faint">
+            <p className="text-4xl mb-3">🏪</p>
+            <p>Todavía no creaste tu negocio</p>
+            <button onClick={() => router.push('/negocio/nuevo')} className="mt-3 min-h-[44px] px-4 text-brand-500 font-medium">Crear mi negocio</button>
+          </div>
         ) : !cards?.length ? (
           <div className="text-center py-16 text-faint">
             <Gift size={40} className="mx-auto mb-3 text-gray-200" />
@@ -138,7 +155,7 @@ function ReadyToRedeem({ businessId }: { businessId: string }) {
   const queryClient = useQueryClient();
   const [feedback, setFeedback] = useState('');
 
-  const { data: ready } = useQuery({
+  const { data: ready, error: readyError } = useQuery({
     queryKey: ['loyalty_ready', businessId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -169,6 +186,9 @@ function ReadyToRedeem({ businessId }: { businessId: string }) {
     onError: (err: any) => setFeedback(`⚠️ ${err.message}`),
   });
 
+  if (readyError) {
+    return <p className="text-xs text-red-500 pt-2">No se pudieron cargar los premios listos para canjear.</p>;
+  }
   if (!ready?.length) return null;
 
   return (
@@ -187,7 +207,7 @@ function ReadyToRedeem({ businessId }: { businessId: string }) {
             <button
               onClick={() => redeem.mutate(s.id)}
               disabled={redeem.isPending}
-              className="px-3.5 py-2 bg-yellow-400 text-yellow-900 rounded-xl text-xs font-bold disabled:opacity-50 active:scale-95 transition"
+              className="min-h-[44px] px-3.5 py-2 bg-yellow-400 text-yellow-900 rounded-xl text-xs font-bold disabled:opacity-50 active:scale-95 transition"
             >
               Entregar
             </button>

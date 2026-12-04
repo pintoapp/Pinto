@@ -47,3 +47,4 @@ gcp-key*.json
 
 # CLI de Supabase
 supabase/.temp/
+public/manifest.webmanifest

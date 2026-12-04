@@ -1,267 +1,119 @@
 // ============================================================
-// Pintó — Envío de push por FCM HTTP v1
+// Pintó — Envío de push web (VAPID)
 //
-// Vacía public.notification_queue y manda cada notificación a todos
-// los dispositivos registrados del destinatario.
+// Reclama filas de public.notification_queue (claim_notifications, sin
+// duplicados entre invocaciones concurrentes) y manda cada notificación a
+// todas las suscripciones de navegador del destinatario.
 //
-// Secrets que hay que cargar (Supabase Dashboard > Edge Functions > Secrets):
-//   FCM_SERVICE_ACCOUNT  → el JSON completo de la cuenta de servicio de
-//                          Firebase (Configuración del proyecto > Cuentas
-//                          de servicio > Generar nueva clave privada)
-//   SUPABASE_URL         → ya viene inyectado
-//   SUPABASE_SERVICE_ROLE_KEY → ya viene inyectado
+// Secrets (Supabase Dashboard → Edge Functions → Secrets):
+//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT  (npm run vapid)
+//   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY             (ya vienen inyectados)
 //
-// Despliegue:
-//   supabase functions deploy send-push
-//
-// Programación (SQL Editor, requiere pg_cron + pg_net):
-//   select cron.schedule('send-push', '* * * * *', $$
-//     select net.http_post(
-//       url     := 'https://<PROJECT_REF>.supabase.co/functions/v1/send-push',
-//       headers := jsonb_build_object(
-//         'Content-Type','application/json',
-//         'Authorization','Bearer <SERVICE_ROLE_KEY>')
-//     );
-//   $$);
+// Despliegue:  supabase functions deploy send-push --no-verify-jwt
+// La función valida ella misma que quien llama traiga la service_role key:
+// con verify_jwt la anon key también pasaba y cualquiera podía invocarla.
 // ============================================================
 
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { sendWebPush, type Vapid } from '../_shared/webpush.ts';
 
-const BATCH_SIZE = 100;
-
-interface ServiceAccount {
-  client_email: string;
-  private_key: string;
-  project_id: string;
-}
-
-// --- OAuth2 para FCM HTTP v1 -------------------------------------------
-
-function pemToArrayBuffer(pem: string): ArrayBuffer {
-  const b64 = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/, '')
-    .replace(/-----END PRIVATE KEY-----/, '')
-    .replace(/\s+/g, '');
-  const bin = atob(b64);
-  const buf = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-  return buf.buffer;
-}
-
-function base64url(input: Uint8Array | string): string {
-  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-let cachedToken: { value: string; expiresAt: number } | null = null;
-
-async function getAccessToken(sa: ServiceAccount): Promise<string> {
-  // El token de Google dura 1 h; se reutiliza mientras la instancia siga viva.
-  if (cachedToken && cachedToken.expiresAt > Date.now() + 60_000) {
-    return cachedToken.value;
-  }
-
-  const now = Math.floor(Date.now() / 1000);
-  const header = base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
-  const claims = base64url(JSON.stringify({
-    iss: sa.client_email,
-    scope: 'https://www.googleapis.com/auth/firebase.messaging',
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: now,
-    exp: now + 3600,
-  }));
-
-  const key = await crypto.subtle.importKey(
-    'pkcs8',
-    pemToArrayBuffer(sa.private_key.replace(/\\n/g, '\n')),
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-
-  const signature = new Uint8Array(await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    key,
-    new TextEncoder().encode(`${header}.${claims}`),
-  ));
-
-  const jwt = `${header}.${claims}.${base64url(signature)}`;
-
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: jwt,
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`OAuth de Google falló (${res.status}): ${await res.text()}`);
-  }
-
-  const json = await res.json();
-  cachedToken = { value: json.access_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 };
-  return cachedToken.value;
-}
-
-// --- Envío -------------------------------------------------------------
-
-interface SendResult { ok: boolean; invalidToken: boolean; error?: string }
-
-async function sendToToken(
-  accessToken: string,
-  projectId: string,
-  token: string,
-  notif: { title: string; body: string; route: string | null; data: Record<string, unknown> },
-): Promise<SendResult> {
-  // Todos los valores de `data` en FCM tienen que ser strings.
-  const data: Record<string, string> = { route: notif.route ?? '' };
-  for (const [k, v] of Object.entries(notif.data ?? {})) {
-    data[k] = typeof v === 'string' ? v : JSON.stringify(v);
-  }
-
-  const res = await fetch(
-    `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        message: {
-          token,
-          notification: { title: notif.title, body: notif.body },
-          data,
-          android: {
-            priority: 'HIGH',
-            notification: {
-              // Tiene que coincidir con el canal creado en MainActivity
-              channel_id: 'pinto_default',
-              icon: 'ic_stat_pinto',
-              color: '#FF6B4A',
-              default_sound: true,
-            },
-          },
-          apns: {
-            payload: { aps: { sound: 'default', badge: 1 } },
-          },
-        },
-      }),
-    },
-  );
-
-  if (res.ok) return { ok: true, invalidToken: false };
-
-  const text = await res.text();
-  // UNREGISTERED / INVALID_ARGUMENT sobre el token = el aparato ya no existe
-  const invalidToken =
-    res.status === 404 ||
-    text.includes('UNREGISTERED') ||
-    text.includes('registration-token-not-registered');
-
-  return { ok: false, invalidToken, error: `${res.status}: ${text.slice(0, 300)}` };
-}
+const BATCH_SIZE = 200;
 
 Deno.serve(async (req) => {
-  if (req.method !== 'POST') {
-    return new Response('Method not allowed', { status: 405 });
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const bearer = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
+  if (!timingSafeEqual(bearer, serviceKey)) {
+    return Response.json({ error: 'No autorizado' }, { status: 401 });
   }
 
-  const serviceAccountRaw = Deno.env.get('FCM_SERVICE_ACCOUNT');
-  if (!serviceAccountRaw) {
-    return Response.json({ error: 'Falta el secret FCM_SERVICE_ACCOUNT' }, { status: 500 });
+  const vapid: Vapid = {
+    publicKey: Deno.env.get('VAPID_PUBLIC_KEY') ?? '',
+    privateKey: Deno.env.get('VAPID_PRIVATE_KEY') ?? '',
+    subject: Deno.env.get('VAPID_SUBJECT') ?? 'mailto:soporte@pinto.app',
+  };
+  if (!vapid.publicKey || !vapid.privateKey) {
+    return Response.json({ error: 'Faltan VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY (npm run vapid)' }, { status: 500 });
   }
 
-  let sa: ServiceAccount;
-  try {
-    sa = JSON.parse(serviceAccountRaw);
-  } catch {
-    return Response.json({ error: 'FCM_SERVICE_ACCOUNT no es un JSON válido' }, { status: 500 });
+  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, { auth: { persistSession: false } });
+
+  const { data: pending, error: claimErr } = await supabase.rpc('claim_notifications', { p_limit: BATCH_SIZE });
+  if (claimErr) return Response.json({ error: claimErr.message }, { status: 500 });
+  if (!pending?.length) return Response.json({ processed: 0 });
+
+  const userIds = [...new Set(pending.map((n: { user_id: string }) => n.user_id))];
+  const [{ data: subs }, { data: counts }] = await Promise.all([
+    supabase.from('web_push_subscriptions').select('id, user_id, endpoint, p256dh, auth').in('user_id', userIds),
+    supabase.rpc('unread_counts', { p_users: userIds }),
+  ]);
+
+  const subsByUser = new Map<string, { id: string; endpoint: string; p256dh: string; auth: string }[]>();
+  for (const s of subs ?? []) {
+    const list = subsByUser.get(s.user_id) ?? [];
+    list.push(s);
+    subsByUser.set(s.user_id, list);
   }
+  const unread = new Map<string, number>((counts ?? []).map((c: { user_id: string; unread: number }) => [c.user_id, c.unread]));
 
-  const supabase = createClient(
-    Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    { auth: { persistSession: false } },
-  );
+  const gone = new Set<string>();
+  const failedSubs = new Set<string>();
+  let sent = 0, skipped = 0, failed = 0;
 
-  const { data: pending, error: queueErr } = await supabase
-    .from('notification_queue')
-    .select('id, user_id, title, body, route, data')
-    .eq('status', 'pending')
-    .order('created_at', { ascending: true })
-    .limit(BATCH_SIZE);
-
-  if (queueErr) {
-    return Response.json({ error: queueErr.message }, { status: 500 });
-  }
-  if (!pending?.length) {
-    return Response.json({ processed: 0 });
-  }
-
-  let accessToken: string;
-  try {
-    accessToken = await getAccessToken(sa);
-  } catch (err) {
-    return Response.json({ error: String(err) }, { status: 500 });
-  }
-
-  const userIds = [...new Set(pending.map((n) => n.user_id))];
-  const { data: tokenRows } = await supabase
-    .from('device_tokens')
-    .select('user_id, token')
-    .in('user_id', userIds);
-
-  const tokensByUser = new Map<string, string[]>();
-  for (const row of tokenRows ?? []) {
-    const list = tokensByUser.get(row.user_id) ?? [];
-    list.push(row.token);
-    tokensByUser.set(row.user_id, list);
-  }
-
-  const deadTokens: string[] = [];
-  let sent = 0;
-  let skipped = 0;
-  let failed = 0;
-
-  for (const notif of pending) {
-    const tokens = tokensByUser.get(notif.user_id) ?? [];
-
-    if (tokens.length === 0) {
-      // Sin dispositivos registrados: no es un error, simplemente no hay a quién mandarle
+  // En paralelo por notificación; cada una a todos los aparatos del usuario.
+  await Promise.all(pending.map(async (n: {
+    id: string; user_id: string; title: string; body: string; route: string | null; data: Record<string, unknown>;
+  }) => {
+    const targets = subsByUser.get(n.user_id) ?? [];
+    if (targets.length === 0) {
       await supabase.from('notification_queue')
-        .update({ status: 'skipped', sent_at: new Date().toISOString() })
-        .eq('id', notif.id);
+        .update({ status: 'skipped', sent_at: new Date().toISOString() }).eq('id', n.id);
       skipped++;
-      continue;
+      return;
     }
 
-    const results = await Promise.all(
-      tokens.map((t) => sendToToken(accessToken, sa.project_id, t, notif)),
-    );
+    const type = typeof n.data?.type === 'string' ? n.data.type : 'aviso';
+    const payload = {
+      title: n.title,
+      body: n.body,
+      route: n.route ?? '/avisos',
+      // Mismo tag = la notificación nueva reemplaza a la anterior del mismo hilo
+      // (diez mensajes del mismo chat no son diez notificaciones).
+      tag: tagFor(type, n.data),
+      image: typeof n.data?.image === 'string' ? n.data.image : undefined,
+      badge_count: unread.get(n.user_id) ?? undefined,
+    };
 
-    results.forEach((r, i) => { if (r.invalidToken) deadTokens.push(tokens[i]); });
+    const results = await Promise.all(targets.map((t) =>
+      sendWebPush(t, payload, vapid, { urgency: type.includes('chat') || type.includes('message') ? 'high' : 'normal' })));
+    results.forEach((r, i) => {
+      if (r.gone) gone.add(targets[i].id);
+      else if (!r.ok) failedSubs.add(targets[i].id);
+    });
 
     const anyOk = results.some((r) => r.ok);
-    await supabase.from('notification_queue')
-      .update({
-        status: anyOk ? 'sent' : 'failed',
-        sent_at: new Date().toISOString(),
-        error: anyOk ? null : results.map((r) => r.error).filter(Boolean).join(' | ').slice(0, 500),
-      })
-      .eq('id', notif.id);
-
+    await supabase.from('notification_queue').update({
+      status: anyOk ? 'sent' : 'failed',
+      sent_at: new Date().toISOString(),
+      error: anyOk ? null : results.map((r) => r.error).filter(Boolean).join(' | ').slice(0, 500),
+    }).eq('id', n.id);
     if (anyOk) sent++; else failed++;
-  }
+  }));
 
-  // Limpiar tokens de aparatos que ya desinstalaron la app
-  if (deadTokens.length > 0) {
-    await supabase.from('device_tokens').delete().in('token', [...new Set(deadTokens)]);
-  }
+  if (gone.size) await supabase.from('web_push_subscriptions').delete().in('id', [...gone]);
 
-  return Response.json({ processed: pending.length, sent, skipped, failed, pruned: deadTokens.length });
+  return Response.json({ processed: pending.length, sent, skipped, failed, pruned: gone.size });
 });
+
+function tagFor(type: string, data: Record<string, unknown>): string {
+  const id = data?.planId ?? data?.businessId ?? data?.orderId ?? data?.reservationId ?? '';
+  return `${type}:${id}`.slice(0, 64);
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}

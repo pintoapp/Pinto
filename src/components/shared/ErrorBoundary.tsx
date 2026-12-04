@@ -1,6 +1,7 @@
 'use client';
 
 import { Component, type ReactNode } from 'react';
+import { hrefDeApp } from './basePath';
 
 /**
  * Red de contención para errores de render.
@@ -60,7 +61,10 @@ export class ErrorBoundary extends Component<Props, State> {
             Reintentar
           </button>
           <button
-            onClick={() => { window.location.href = '/'; }}
+            // Navegación dura a propósito (el árbol de React está roto), pero
+            // con el basePath: en GitHub Pages '/' es la raíz del dominio, no
+            // la de la app, y daba 404.
+            onClick={() => { window.location.href = hrefDeApp('/'); }}
             className="px-5 py-2 bg-canvas text-muted rounded-xl text-xs font-medium border border-line-strong"
           >
             Volver al inicio

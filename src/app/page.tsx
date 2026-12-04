@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { MapPin, Clock, Users, ChevronRight, Flame, Coffee, Dumbbell, Utensils, Music, Bike, Star, Sparkles } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Campaign, BusinessCategory } from '@/types/database';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
@@ -13,6 +13,11 @@ import { tap } from '@/lib/haptics';
 import { SkeletonLista } from '@/components/shared/Skeleton';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
 import { Onboarding } from '@/components/shared/Onboarding';
+import { DistanceBadge } from '@/components/shared/DistanceBadge';
+import { UsarUbicacionBoton } from '@/components/shared/UsarUbicacion';
+import { useUserLocation, haversineDistance } from '@/lib/geolocation';
+import { StoriesBar } from '@/components/social/StoriesBar';
+import { NovedadesFeed } from '@/components/social/NovedadesFeed';
 
 const CATEGORY_ICONS: Record<string, typeof Coffee> = {
   cafeteria: Coffee,
@@ -47,9 +52,13 @@ function timeUntil(dateStr: string): string {
 export default function HomePage() {
   const { user, profile } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const { location, loading: geoLoading, error: geoError, requestLocation } = useUserLocation();
+  const queryClient = useQueryClient();
 
+  // Clave propia: explorar pide las mismas categorías con otro orden y, con
+  // la misma clave, una pantalla le pisaba el caché a la otra.
   const { data: categories } = useQuery({
-    queryKey: ['business_categories'],
+    queryKey: ['business_categories', 'home'],
     queryFn: async () => {
       const data = await sb(supabase
         .from('business_categories')
@@ -65,7 +74,7 @@ export default function HomePage() {
     queryFn: async () => {
       let query = supabase
         .from('campaigns')
-        .select(`*, business:businesses(id, name, slug, logo_url, address, category_id)`)
+        .select(`*, business:businesses(id, name, slug, logo_url, address, category_id, latitude, longitude)`)
         .eq('status', 'active')
         .gte('ends_at', new Date().toISOString())
         .order('is_featured', { ascending: false })
@@ -90,8 +99,31 @@ export default function HomePage() {
     enabled: selectedCategory === 'all' || (categories != null && categories.length > 0),
   });
 
+  // Con ubicación, las promos se ordenan por cercanía (las sin coordenadas
+  // van al final, en el orden de la base). Sin ubicación, queda el orden de
+  // siempre: destacadas primero y después por fecha.
+  const conDistancia = useMemo(() => {
+    if (!campaigns) return campaigns;
+    if (!location) return campaigns.map(c => ({ ...c, distance: undefined as number | undefined }));
+    return campaigns
+      .map(c => {
+        const lat = c.business?.latitude, lng = c.business?.longitude;
+        const distance = lat != null && lng != null
+          ? haversineDistance(location.lat, location.lng, Number(lat), Number(lng))
+          : undefined;
+        return { ...c, distance };
+      })
+      .sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+  }, [campaigns, location]);
+
   return (
-    <PullToRefresh onRefresh={() => refetch()}>
+    // Tirar para refrescar también trae historias y novedades nuevas: si no,
+    // el gesto parecía no hacer nada arriba de todo, que es donde se hace.
+    <PullToRefresh onRefresh={() => Promise.all([
+      refetch(),
+      queryClient.invalidateQueries({ queryKey: ['stories_bar'] }),
+      queryClient.invalidateQueries({ queryKey: ['posts_feed'] }),
+    ])}>
     <div className="max-w-lg mx-auto">
       <Onboarding />
       {/* Header */}
@@ -101,7 +133,7 @@ export default function HomePage() {
           <p className="text-sm text-muted mt-0.5">¿Qué hacemos hoy en Catamarca? 🤔</p>
         </div>
         {user ? (
-          <Link href="/perfil" className="w-9 h-9 rounded-full bg-brand-100 flex items-center justify-center text-brand-600 font-semibold text-sm">
+          <Link href="/perfil" aria-label="Mi perfil" className="w-11 h-11 rounded-full bg-brand-100 flex items-center justify-center text-brand-600 font-semibold text-sm">
             {profile?.full_name?.[0]?.toUpperCase() ?? '🙂'}
           </Link>
         ) : (
@@ -110,6 +142,9 @@ export default function HomePage() {
           </Link>
         )}
       </header>
+
+      {/* Historias de los negocios: lo primero que se mira, como en Instagram. */}
+      <StoriesBar />
 
       {/*
         Accesos directos.
@@ -167,6 +202,14 @@ export default function HomePage() {
         })}
       </div>
 
+      {/* Ubicación: se pide sólo con un toque (o sola si ya hay permiso). */}
+      {!location && (
+        <div className="px-4 pb-3 flex items-center gap-3">
+          <UsarUbicacionBoton onClick={() => void requestLocation()} loading={geoLoading} className="shrink-0" />
+          <p className="text-xs text-faint">{geoError ?? 'Para ver primero lo que tenés más cerca.'}</p>
+        </div>
+      )}
+
       {/* Campaign Cards */}
       <div className="px-4 space-y-3 pb-6">
         {isLoading ? (
@@ -183,14 +226,14 @@ export default function HomePage() {
               {isFetching ? 'Reintentando...' : 'Reintentar'}
             </button>
           </div>
-        ) : !campaigns?.length ? (
+        ) : !conDistancia?.length ? (
           <div className="text-center py-16">
             <p className="text-5xl mb-3">😴</p>
             <p className="text-muted font-medium">No hay promos ahora</p>
             <p className="text-sm text-faint mt-1">¡Volvé más tarde o cambiá el filtro! 🔍</p>
           </div>
         ) : (
-          campaigns.map(campaign => (
+          conDistancia.map(campaign => (
             <Link
               key={campaign.id}
               href={`/campana?id=${campaign.id}`}
@@ -218,6 +261,7 @@ export default function HomePage() {
                     <h3 className="font-semibold text-ink leading-snug">{campaign.title}</h3>
                     <p className="text-sm text-muted mt-0.5 line-clamp-2">{campaign.short_description}</p>
                   </div>
+                  {campaign.distance != null && <DistanceBadge distance={campaign.distance} />}
                   <ChevronRight size={18} className="text-faint mt-1 shrink-0" />
                 </div>
 
@@ -246,6 +290,8 @@ export default function HomePage() {
           ))
         )}
       </div>
+
+      <NovedadesFeed />
     </div>
     </PullToRefresh>
   );
