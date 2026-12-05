@@ -45,5 +45,5 @@ En el título, `*palabra*` se resalta en color.
 
 ## Pendiente que decidas
 - [ ] ¿La app ya está abierta al público o todavía es "próximamente"? Hasta que lo confirmes, los posts hablan de **lanzamiento próximo** y no dicen "descargala".
-- [x] Link de la bio: https://nahufigueroa97.github.io/Pinto/ (decidido 2026-12-05).
+- [x] Link de la bio: https://pintoapp.github.io/Pinto/ (decidido 2026-12-05).
 - [ ] ¿Se nombra algún negocio aliado? Solo con su permiso.

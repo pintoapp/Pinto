@@ -15,7 +15,7 @@ import json, os, sys, time, urllib.parse, urllib.request, urllib.error
 from pathlib import Path
 
 GRAPH = "https://graph.facebook.com/v23.0"
-RAW = "https://raw.githubusercontent.com/NahuFigueroa97/Pinto/instagram"
+RAW = "https://raw.githubusercontent.com/pintoapp/Pinto/instagram"
 
 
 def credenciales():
