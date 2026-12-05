@@ -225,7 +225,7 @@ function PlanInner() {
             <ol className="mt-2 space-y-2 text-sm text-ink-soft">
               <li><strong className="text-ink">30 días gratis</strong> desde que creaste tu negocio, con todo funcionando.</li>
               <li>Después, con un <strong className="text-ink">plan mensual</strong> seguís visible y tenés el sello de Verificado.</li>
-              <li>Si un pago no entra, tenés <strong className="text-ink">3 días de gracia</strong>. Pasado eso, tu negocio deja de aparecer para gente nueva (los clientes que ya te compraron o te escribieron te siguen viendo).</li>
+              <li>Si un pago no entra, tenés <strong className="text-ink">3 días de gracia</strong>. Pasado eso, tu negocio deja de aparecer para gente nueva (los clientes que ya reservaron o te escribieron te siguen viendo).</li>
               <li>Pagás y <strong className="text-ink">volvés a aparecer al instante</strong>.</li>
             </ol>
           </section>

@@ -26,7 +26,7 @@ const BASE = process.env.NEXT_PUBLIC_BASE_PATH || '';
 
 export const metadata: Metadata = {
   title: 'Pintó – Descubrí qué hacer hoy en Catamarca',
-  description: 'Promos, planes con amigos, pedidos y chat con los negocios de tu ciudad. Pintó es la app de activación local de San Fernando del Valle de Catamarca.',
+  description: 'Promos, planes con amigos, cartas y chat con los negocios de tu ciudad. Pintó es la app de activación local de San Fernando del Valle de Catamarca.',
   applicationName: 'Pintó',
   // Archivo generado por scripts/manifest.mjs (ver ahí por qué no app/manifest.ts).
   manifest: `${BASE}/manifest.webmanifest`,

@@ -140,8 +140,8 @@ escalera —la función más valiosa— sea justamente la razón para pagar.
 
 Implementado con Mercado Pago (`024` + Edge Functions `checkout` y
 `mp-webhook`). Los negocios tienen 30 días de prueba y después pagan para
-seguir visibles; el plan pago los verifica. Las ventas dentro de la app
-dejan una comisión automática. Todo en [PAGOS.md](PAGOS.md).
+seguir visibles; el plan pago los verifica. Los negocios no venden por la
+app (sin pedidos ni comisión desde la `027`). Todo en [PAGOS.md](PAGOS.md).
 
 ---
 

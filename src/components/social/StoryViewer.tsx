@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, ShoppingBag, Tag, Send, Pause, Loader2 } from 'lucide-react';
+import { X, UtensilsCrossed, Tag, Send, Pause, Loader2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { tap } from '@/lib/haptics';
@@ -306,7 +306,7 @@ export function StoryViewer({
                 onClick={() => ir(`/local?id=${grupo.business_id}&producto=${story.product_id}`)}
                 className="pointer-events-auto min-h-[48px] px-5 rounded-full bg-brand-500 text-white text-sm font-bold flex items-center gap-1.5 active:scale-95 transition"
               >
-                <ShoppingBag size={16} /> Pedir
+                <UtensilsCrossed size={16} /> Ver en la carta
               </button>
             ) : story.campaign_id ? (
               <button

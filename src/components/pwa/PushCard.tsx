@@ -103,7 +103,7 @@ export function PushCard({ compact = false }: { compact?: boolean }) {
         <div className="flex-1">
           <p className="text-sm font-bold text-ink">Enterate al instante</p>
           <p className="text-xs text-muted mt-1">
-            Cuando alguien se suma a tu plan, te responde un negocio o tu pedido está listo. Nada de spam.
+            Cuando alguien se suma a tu plan, te responde un negocio o se acerca tu reserva. Nada de spam.
           </p>
         </div>
       </div>

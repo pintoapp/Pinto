@@ -1,26 +1,26 @@
 # Pintó — la ciudad en una app
 
-> "Encontrá qué hacer hoy cerca tuyo: promos, planes, pedidos y los negocios
+> "Encontrá qué hacer hoy cerca tuyo: promos, planes, cartas y los negocios
 > de tu ciudad, sin saltar entre Instagram y WhatsApp."
 
 **Para las personas**: descubrir promos, armar planes con amigos (el
-descuento crece con el grupo), seguir a los negocios, ver sus historias,
-pedir y pagar desde la app, chatear con el local.
+descuento crece con el grupo), seguir a los negocios, ver sus historias y
+su carta con precios, chatear con el local.
 
-**Para los negocios**: su vidriera (publicaciones, historias, carta), los
-pedidos pagados en vivo, el chat con clientes con respuestas rápidas y
+**Para los negocios**: su vidriera (publicaciones, historias, carta con
+precios), reservas, el chat con clientes con respuestas rápidas y
 automáticas, promos condicionadas, check-in por QR, fidelidad y métricas.
 Todo en el teléfono.
 
-**Para Pintó**: comisión automática en cada venta, mensualidad de los
-negocios (pagan para aparecer) y Pintó Plus. Ver [docs/PAGOS.md](docs/PAGOS.md).
+**Para Pintó**: mensualidad de los negocios (pagan para aparecer) y Pintó
+Plus. Los negocios no venden por la app: la app les lleva gente al local. Ver [docs/PAGOS.md](docs/PAGOS.md).
 
 ## Stack
 
 - **App**: Next.js 14 (export estático) + TypeScript + Tailwind, como **PWA**:
   se instala desde el navegador, sin tiendas ([docs/PWA.md](docs/PWA.md)).
 - **Backend**: Supabase (Auth, Postgres con RLS, Storage, Realtime, Edge Functions).
-- **Pagos**: Mercado Pago (Checkout Pro con `marketplace_fee` + suscripciones).
+- **Pagos**: Mercado Pago (suscripciones: plan del negocio y Pintó Plus).
 - **Push**: Web Push (VAPID) desde la Edge Function `send-push`, sin Firebase.
 - **Estado**: TanStack Query · **Íconos**: Lucide.
 
@@ -53,9 +53,7 @@ adelante son nuevas de esta versión y se pueden volver a correr sin problema.
 | Función | Para qué | Deploy |
 |---|---|---|
 | `send-push` | Push web | `--no-verify-jwt` |
-| `mp-connect` | El negocio conecta Mercado Pago | normal |
-| `mp-oauth` | Vuelta del OAuth de MP | `--no-verify-jwt` |
-| `checkout` | Pedidos, planes, Plus, devoluciones | normal |
+| `checkout` | Mensualidad del negocio y Pintó Plus | normal |
 | `mp-webhook` | Confirmaciones de Mercado Pago | `--no-verify-jwt` |
 | `cleanup-storage` | Limpieza de archivos | normal |
 
@@ -78,17 +76,14 @@ src/
 ├── app/
 │   ├── page.tsx              # Inicio: historias, promos, novedades de negocios
 │   ├── instalar/             # Guía de instalación por plataforma
-│   ├── local/                # Página pública del negocio (perfil + carta + carrito)
-│   ├── pedidos/              # Mis pedidos (seguimiento en vivo)
+│   ├── local/                # Página pública del negocio (perfil + carta + promos)
 │   ├── plus/                 # Pintó Plus (insignia de verificado)
 │   ├── mensajes/             # Chat con negocios (con fotos)
 │   ├── planes/               # Planes sociales (chat, fotos, valorar)
 │   ├── campana/ reservas/ favoritos/ fidelidad/ avisos/ perfil/ explorar/ cerca/ feed/
 │   ├── negocio/
-│   │   ├── pedidos/          # Cola de pedidos en vivo
 │   │   ├── publicar/         # Publicaciones e historias
 │   │   ├── catalogo/         # Carta / productos
-│   │   ├── cobros/           # Conectar Mercado Pago
 │   │   ├── plan/             # Mensualidad y visibilidad
 │   │   ├── ajustes/          # Respuesta automática, logo, QR del local
 │   │   └── campanas/ reservas/ checkin/ fidelidad/ finanzas/ mensajes/
@@ -96,21 +91,21 @@ src/
 ├── components/ (layout, pwa, social, business, admin, shared)
 ├── lib/
 │   ├── pwa.ts                # Instalación, actualización y push web
-│   ├── supabase.ts auth.tsx business.ts cart.ts offers.ts …
+│   ├── supabase.ts auth.tsx business.ts checkout.ts volver.ts offers.ts …
 public/
 ├── sw.js                     # Service worker (caché, push, compartir)
 └── icons/
 supabase/
 ├── migrations/               # 001 → 025
-└── functions/                # send-push, checkout, mp-*, cleanup-storage
+└── functions/                # send-push, checkout, mp-webhook, cleanup-storage
 ```
 
 ## Roles
 
 | Rol | Acceso |
 |-----|--------|
-| `user` | Explorar, planes, pedidos, chat, favoritos, Plus |
-| `business` | Panel, pedidos, publicar, catálogo, cobros, promos |
+| `user` | Explorar, planes, reservas, chat, favoritos, Plus |
+| `business` | Panel, publicar, catálogo, promos, reservas, plan |
 | `admin` | Ingresos, moderación, destacar (se otorga a mano: [docs/ADMINISTRACION.md](docs/ADMINISTRACION.md)) |
 
 ## Documentación

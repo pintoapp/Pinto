@@ -36,7 +36,7 @@ export default function InstalarPage() {
           className="mx-auto rounded-[22px] shadow-xl" />
         <h1 className="mt-4 text-2xl font-display font-extrabold text-ink">Instalá Pintó</h1>
         <p className="mt-1 text-sm text-muted">
-          Sin Play Store ni App Store. Pesa menos que una foto, se actualiza sola y te avisa de tus planes, pedidos y mensajes.
+          Sin Play Store ni App Store. Pesa menos que una foto, se actualiza sola y te avisa de tus planes, reservas y mensajes.
         </p>
       </div>
 

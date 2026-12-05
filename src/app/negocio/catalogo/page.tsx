@@ -21,7 +21,8 @@ import {
  * productos del local.
  *
  * Es lo que reemplaza a "pasame la carta por WhatsApp": lo que se carga acá
- * es lo que el cliente pide y paga desde la página del negocio. Por eso
+ * es la vidriera de la página del negocio: precios y fotos para que la gente
+ * sepa qué hay antes de ir (en Pintó no se vende; se paga en el local). Por eso
  * "disponible" es un interruptor de un toque — cuando se acaban las
  * medialunas a las 11, el dueño lo apaga con una mano mientras atiende.
  */
@@ -232,8 +233,8 @@ export default function CatalogoPage() {
               <p className="text-5xl mb-3">🧾</p>
               <p className="font-display font-bold text-ink">Armá tu carta</p>
               <p className="text-sm text-muted mt-1">
-                Cargá lo que vendés con precio y foto. Tus clientes lo piden y lo pagan desde tu página,
-                y vos lo ves al toque en Pedidos.
+                Cargá lo que ofrecés con precio y foto. Aparece en tu página para que la gente sepa qué
+                tenés y cuánto sale antes de ir.
               </p>
               <p className="text-xs text-faint mt-3">Tip: agrupalos por categoría (Cafetería, Bebidas, Promos…) para que se encuentren fácil.</p>
             </div>
@@ -335,7 +336,7 @@ export default function CatalogoPage() {
         onCancel={() => setToDelete(null)}
         onConfirm={() => { if (toDelete) remove.mutate(toDelete); }}
       >
-        <p>Deja de aparecer en tu página. Los pedidos que ya lo incluían no se tocan.</p>
+        <p>Deja de aparecer en tu página.</p>
         <p className="text-muted">Si solo se te acabó, mejor marcalo como agotado: así no tenés que cargarlo de nuevo.</p>
       </ConfirmSheet>
     </div>

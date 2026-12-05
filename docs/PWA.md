@@ -120,7 +120,7 @@ Extras que antes no había:
 - **Compartir a Pintó**: desde la galería, *Compartir → Pintó* abre el
   editor de publicación del negocio con la foto cargada (`share_target`).
 - **Globito en el ícono** con los avisos sin leer (Badging API).
-- **Atajos** al mantener apretado el ícono: Planes, Mensajes, Mis pedidos,
+- **Atajos** al mantener apretado el ícono: Planes, Mensajes, Mis reservas,
   Panel del negocio.
 - Abre al instante aunque la red esté mala: el service worker guarda los
   archivos de la app. Los datos siempre vienen frescos de Supabase.

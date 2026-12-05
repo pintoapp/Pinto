@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
-import { rutaLogin } from '@/lib/cart';
+import { rutaLogin } from '@/lib/volver';
 import { tap, error as hapticError } from '@/lib/haptics';
 
 /** Una publicación tal como la devuelve posts_feed() (025). */
@@ -34,7 +34,6 @@ export type BusinessProfileInfo = {
   posts: number;
   products: number;
   following: boolean;
-  accepts_orders: boolean;
   is_public: boolean;
 };
 

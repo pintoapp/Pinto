@@ -52,7 +52,6 @@ Cerrá sesión y volvé a entrar en la app. Te va a aparecer
 | Verificado (negocios y personas) | Al confirmarse un pago de plan o de Plus | Triggers de `024` + webhook `mp-webhook` |
 | Ocultar negocios que no pagan | Al vencer prueba/período + 3 días de gracia | `businesses.listed_until` (sin cron) |
 | Avisar al negocio antes del corte | A 3 días, 1 día y el día del corte | Cron `resync-verifications` (cada 30 min) |
-| Vencer pedidos sin pagar | A la hora | Cron `resync-verifications` |
 | Ocultar negocios denunciados | A la 3ª denuncia de personas distintas | Trigger `on_report_suspend_business` |
 
 Todo lo de limpieza corre junto, **una vez por día a las 4 AM**
@@ -76,9 +75,8 @@ select jobname, schedule, active from cron.job;
 
 ### Ingresos
 
-Lo que ganó Pintó en el período: comisiones de pedidos, mensualidades de
-negocios y Pintó Plus. Desde acá se cambia la comisión por venta y el precio
-de Plus. Detalle del modelo y la configuración de Mercado Pago en
+Lo que ganó Pintó en el período: mensualidades de negocios y Pintó Plus
+(los negocios no venden por la app). Desde acá se cambia el precio de Plus. Detalle del modelo y la configuración de Mercado Pago en
 [PAGOS.md](PAGOS.md).
 
 ### Negocios — *sólo excepciones*

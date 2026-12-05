@@ -5,33 +5,33 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeft, Share2, MessageCircle, MapPin, Clock, ChevronDown, ChevronRight, Plus, Minus,
-  ShoppingBag, Grid3x3, UtensilsCrossed, Tag, Store, Trash2, Flag, EyeOff, Lock,
+  ArrowLeft, Share2, MessageCircle, MapPin, Clock, ChevronDown, ChevronRight,
+  UtensilsCrossed, Grid3x3, Tag, Flag, EyeOff,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { sb } from '@/lib/sb';
 import { formatMoney } from '@/lib/money';
 import { withBase } from '@/lib/navigation';
-import { useCart, iniciarCheckout, rutaLogin } from '@/lib/cart';
-import { tap, golpe, error as hapticError } from '@/lib/haptics';
+import { tap } from '@/lib/haptics';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
 import { BottomSheet } from '@/components/social/BottomSheet';
 import { VerifiedBadge } from '@/components/social/VerifiedBadge';
 import { PostCard, LogoNegocio } from '@/components/social/PostCard';
-import { useFollow, rutaActual, type FeedPost, type BusinessProfileInfo } from '@/components/social/hooks';
+import { useFollow, type FeedPost, type BusinessProfileInfo } from '@/components/social/hooks';
 
 /**
  * Página pública de un negocio: /local?id=<uuid> (o ?slug=<slug>).
  *
- * Es el "perfil de Instagram + la tienda" en una sola pantalla: arriba quién
- * es y cómo contactarlo, después sus publicaciones, la carta para pedir y
- * pagar sin salir de la app, y las promos vigentes.
+ * Es el "perfil de Instagram" del negocio: arriba quién es y cómo
+ * contactarlo, después sus publicaciones, la carta (vidriera con fotos y
+ * precios: en Pintó no se vende, la compra se hace en el local) y las promos
+ * vigentes.
  *
  * Mirar no pide sesión (el link se comparte por WhatsApp y tiene que abrir
- * para cualquiera); seguir, dar like, escribir y pagar sí, y en ese caso se
- * manda a /login con la ruta para volver.
+ * para cualquiera); seguir, dar like y escribir sí, y en ese caso se manda a
+ * /login con la ruta para volver.
  *
  * Va por query string y no por /local/[id] porque el export estático no
  * puede generar una página por negocio.
@@ -142,8 +142,8 @@ function LocalInner() {
         is_verified: !!business?.is_verified,
         media_url: r.media_url,
         caption: r.caption,
-        // Igual que posts_feed(): un producto sin stock o una promo vencida
-        // no ofrecen botón (llevarían a algo que no se puede pedir).
+        // Igual que posts_feed(): un producto que ya no está en la carta o
+        // una promo vencida no ofrecen botón (llevarían a algo que no existe).
         product_id: r.product?.is_available ? r.product_id : null,
         product_name: r.product?.is_available ? r.product.name : null,
         product_price: r.product?.is_available ? Number(r.product.price) : null,
@@ -161,8 +161,6 @@ function LocalInner() {
   const posts = useMemo(() => postsQ.data?.pages.flat() ?? [], [postsQ.data]);
 
   const follow = useFollow(bid, perfil?.following);
-  const cart = useCart(bid);
-  const aceptaPedidos = !!perfil?.accepts_orders && !!perfil?.is_public;
 
   // ── Pestaña ──
   const [tab, setTab] = useState<Tab | null>(null);
@@ -172,11 +170,7 @@ function LocalInner() {
       : (perfil?.products ?? 0) > 0 ? 'carta'
       : 'promos');
 
-  // El carrito guardado se alinea con la carta de hoy (precios, stock).
-  const { sync } = cart;
-  useEffect(() => { if (products) sync(products); }, [products, sync]);
-
-  // Llegó desde "Pedir" en una publicación o historia: se lleva al producto
+  // Llegó desde "Ver en la carta" en una publicación o historia: se lleva al producto
   // y se lo resalta un momento, para que no haya que buscarlo en la carta.
   const [resaltado, setResaltado] = useState<string | null>(null);
   const yaLlevado = useRef(false);
@@ -195,52 +189,12 @@ function LocalInner() {
   // ── UI efímera ──
   const [verHorarios, setVerHorarios] = useState(false);
   const [postAbierto, setPostAbierto] = useState<string | null>(null);
-  const [carritoAbierto, setCarritoAbierto] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 2500);
     return () => clearTimeout(t);
   }, [toast]);
-
-  // ── Checkout ──
-  const [notas, setNotas] = useState('');
-  const [entrega, setEntrega] = useState<'pickup' | 'dine_in'>('pickup');
-  const [pagando, setPagando] = useState(false);
-  const [errorPago, setErrorPago] = useState<string | null>(null);
-
-  // Volver desde Mercado Pago con el botón atrás restaura la página desde
-  // el bfcache con `pagando` en true: el botón quedaba trabado para siempre.
-  useEffect(() => {
-    const onShow = (e: PageTransitionEvent) => { if (e.persisted) setPagando(false); };
-    window.addEventListener('pageshow', onShow);
-    return () => window.removeEventListener('pageshow', onShow);
-  }, []);
-
-  const pagar = async () => {
-    if (!bid || pagando || !cart.items.length) return;
-    if (!user) { router.push(rutaLogin(rutaActual())); return; }
-    setPagando(true);
-    setErrorPago(null);
-    void golpe();
-    try {
-      const r = await iniciarCheckout<{ url?: string; order_id?: string; code?: string }>({
-        action: 'order',
-        business_id: bid,
-        items: cart.items.map(i => ({ product_id: i.product_id, qty: i.qty })),
-        notes: notas.trim() || undefined,
-        fulfillment: entrega,
-      });
-      if (!r?.url) throw new Error('Mercado Pago no devolvió el link de pago. Probá de nuevo.');
-      // El carrito NO se vacía acá: si volvés de Mercado Pago sin pagar, lo
-      // tenés intacto. Lo vacía /pedidos cuando el pago se confirma.
-      window.location.href = r.url;
-    } catch (e) {
-      void hapticError();
-      setErrorPago((e as Error).message);
-      setPagando(false);
-    }
-  };
 
   const compartir = async () => {
     if (!bid) return;
@@ -280,7 +234,7 @@ function LocalInner() {
     );
   }
   // RLS ya oculta los negocios dados de baja; business_profile() devuelve
-  // null si tampoco tenés historia con él (pedido, reserva o chat).
+  // null si tampoco tenés historia con él (reserva o chat).
   if (!business || !perfil) {
     return (
       <NoDisponible
@@ -298,10 +252,9 @@ function LocalInner() {
     ? `https://www.google.com/maps/search/?api=1&query=${business.latitude},${business.longitude}`
     : business.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(business.address)}` : null;
   const postAbiertoData = postAbierto ? posts.find(p => p.id === postAbierto) : null;
-  const mostrarBarra = aceptaPedidos && cart.count > 0;
 
   return (
-    <div className={`max-w-lg mx-auto ${mostrarBarra ? 'pb-28' : 'pb-8'}`}>
+    <div className="max-w-lg mx-auto pb-8">
       {/* ── Portada ── */}
       <div className="relative">
         {cover ? (
@@ -351,7 +304,7 @@ function LocalInner() {
         {!perfil.is_public && (
           <div className="mt-3 flex items-start gap-2 rounded-xl bg-subtle p-3 text-xs text-muted">
             <EyeOff size={15} className="shrink-0 mt-0.5" />
-            <p>Este negocio no está visible en Pintó ahora. Lo ves porque ya tuviste contacto con él; por ahora no toma pedidos.</p>
+            <p>Este negocio no está visible en Pintó ahora. Lo ves porque ya tuviste contacto con él.</p>
           </div>
         )}
 
@@ -480,7 +433,7 @@ function LocalInner() {
                     <img src={p.media_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                     {p.product_id && (
                       <span className="absolute top-1.5 right-1.5 rounded-full bg-black/45 p-1 text-white" aria-hidden>
-                        <ShoppingBag size={12} />
+                        <UtensilsCrossed size={12} />
                       </span>
                     )}
                   </button>
@@ -505,17 +458,11 @@ function LocalInner() {
       {/* ── Carta ── */}
       {tabActiva === 'carta' && (
         <div role="tabpanel" className="px-4 pt-3 animate-fade-in">
-          {!aceptaPedidos && (products?.length ?? 0) > 0 && (
-            <div className="mb-3 flex items-start gap-2.5 rounded-xl bg-subtle p-3">
-              <Store size={18} className="text-muted shrink-0 mt-0.5" />
-              <div className="text-sm">
-                <p className="font-medium text-ink">Este negocio todavía no toma pedidos por Pintó</p>
-                <p className="text-xs text-muted mt-0.5">
-                  Podés ver la carta y los precios, y{' '}
-                  <Link href={`/mensajes?id=${bid}`} className="text-brand-500 font-medium">escribirle</Link> para pedir.
-                </p>
-              </div>
-            </div>
+          {(products?.length ?? 0) > 0 && (
+            <p className="mb-2 text-xs text-muted">
+              Precios de referencia: se paga en el local. ¿Dudas?{' '}
+              <Link href={`/mensajes?id=${bid}`} className="text-brand-500 font-medium">Escribile</Link>.
+            </p>
           )}
           {prodLoading ? (
             <div className="space-y-3">{[0, 1, 2].map(i => <div key={i} className="skeleton h-20 rounded-xl" />)}</div>
@@ -526,14 +473,7 @@ function LocalInner() {
               </Link>
             </Vacio>
           ) : (
-            <Carta
-              productos={products}
-              aceptaPedidos={aceptaPedidos}
-              resaltado={resaltado}
-              qtyOf={cart.qtyOf}
-              onAdd={p => { void tap(); cart.add(p); }}
-              onSetQty={(id, q) => { void tap(); cart.setQty(id, q); }}
-            />
+            <Carta productos={products} resaltado={resaltado} />
           )}
         </div>
       )}
@@ -575,126 +515,9 @@ function LocalInner() {
         <Flag size={13} /> Denunciar este negocio
       </Link>
 
-      {/* ── Barra del carrito ── encima del BottomNav (4rem + home indicator). */}
-      {mostrarBarra && (
-        <div
-          className="fixed inset-x-0 z-40 px-4 animate-slide-up"
-          style={{ bottom: 'calc(4rem + var(--sab, 0px) + 0.5rem)' }}
-        >
-          <button
-            onClick={() => { void tap(); setErrorPago(null); setCarritoAbierto(true); }}
-            className="max-w-lg mx-auto w-full min-h-[52px] rounded-2xl bg-brand-500 text-white shadow-xl shadow-brand-500/30 flex items-center gap-3 px-4 active:scale-[0.98] transition"
-          >
-            <span className="relative">
-              <ShoppingBag size={20} />
-              <span className="absolute -top-2 -right-2.5 min-w-[1.2rem] h-[1.2rem] px-1 rounded-full bg-white text-brand-600 text-[0.65rem] font-black flex items-center justify-center">
-                {cart.count}
-              </span>
-            </span>
-            <span className="font-semibold">Ver pedido</span>
-            <span className="ml-auto font-bold">{formatMoney(cart.total)}</span>
-          </button>
-        </div>
-      )}
-
       {/* ── Hoja: publicación ── */}
       <BottomSheet open={!!postAbiertoData} onClose={() => setPostAbierto(null)} title={business.name}>
         {postAbiertoData && <PostCard post={postAbiertoData} variant="sheet" onNavigate={() => setPostAbierto(null)} />}
-      </BottomSheet>
-
-      {/* ── Hoja: pedido ── */}
-      <BottomSheet
-        open={carritoAbierto}
-        onClose={() => { if (!pagando) setCarritoAbierto(false); }}
-        title="Tu pedido"
-        labelledBy="titulo-pedido"
-        footer={cart.items.length > 0 ? (
-          <div>
-            {errorPago && <p role="alert" className="text-sm text-red-600 dark:text-red-400 mb-2">{errorPago}</p>}
-            <button
-              onClick={() => void pagar()}
-              disabled={pagando}
-              className="w-full min-h-[52px] rounded-2xl bg-[#009EE3] text-white font-bold flex items-center justify-center gap-2 disabled:opacity-70 active:scale-[0.98] transition"
-            >
-              {pagando ? 'Te llevamos a Mercado Pago…' : (
-                <>{user ? null : <Lock size={16} />}Pagar con Mercado Pago · {formatMoney(cart.total)}</>
-              )}
-            </button>
-            <p className="text-[0.7rem] text-faint text-center mt-2">
-              Podés pagar con tarjeta de crédito, débito o dinero en cuenta. {user ? '' : 'Te vamos a pedir que entres a tu cuenta.'}
-            </p>
-          </div>
-        ) : undefined}
-      >
-        {cart.items.length === 0 ? (
-          <Vacio emoji="🛍️" titulo="Tu pedido está vacío" texto="Agregá algo de la carta para empezar.">
-            <button onClick={() => { setCarritoAbierto(false); setTab('carta'); }} className="mt-4 min-h-[44px] px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold">
-              Ver la carta
-            </button>
-          </Vacio>
-        ) : (
-          <div className="space-y-4">
-            <ul className="divide-y divide-line">
-              {cart.items.map(i => (
-                <li key={i.product_id} className="flex items-center gap-3 py-2.5">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-ink truncate">{i.name}</p>
-                    <p className="text-xs text-muted">{formatMoney(i.price)} c/u</p>
-                  </div>
-                  <Stepper
-                    qty={i.qty}
-                    nombre={i.name}
-                    onChange={q => { void tap(); cart.setQty(i.product_id, q); }}
-                  />
-                  <p className="w-20 text-right text-sm font-semibold text-ink">{formatMoney(i.price * i.qty)}</p>
-                </li>
-              ))}
-            </ul>
-
-            <fieldset>
-              <legend className="text-sm font-semibold text-ink mb-2">¿Cómo lo querés?</legend>
-              <div className="grid grid-cols-2 gap-2">
-                {([['pickup', '🛍️', 'Paso a retirar'], ['dine_in', '🍽️', 'Como ahí']] as const).map(([v, emoji, label]) => (
-                  <button
-                    key={v}
-                    type="button"
-                    role="radio"
-                    aria-checked={entrega === v}
-                    onClick={() => { void tap(); setEntrega(v); }}
-                    className={`min-h-[52px] rounded-xl border text-sm font-medium flex items-center justify-center gap-2 transition ${
-                      entrega === v ? 'border-brand-500 bg-brand-500/10 text-ink' : 'border-line-strong text-muted'
-                    }`}
-                  >
-                    <span aria-hidden>{emoji}</span> {label}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <label className="block">
-              <span className="text-sm font-semibold text-ink">Notas para el local <span className="font-normal text-faint">(opcional)</span></span>
-              <textarea
-                value={notas}
-                onChange={e => setNotas(e.target.value.slice(0, 300))}
-                rows={2}
-                placeholder="Sin cebolla, para las 13 h…"
-                className="mt-1.5 w-full rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-sm outline-none focus:border-brand-400 resize-none"
-              />
-            </label>
-
-            <div className="flex items-center justify-between text-base">
-              <span className="font-semibold text-ink">Total</span>
-              <span className="font-bold text-ink">{formatMoney(cart.total)}</span>
-            </div>
-
-            <button
-              onClick={() => { void tap(); cart.clear(); setCarritoAbierto(false); }}
-              className="flex items-center gap-1.5 min-h-[44px] text-xs font-medium text-faint"
-            >
-              <Trash2 size={13} /> Vaciar pedido
-            </button>
-          </div>
-        )}
       </BottomSheet>
 
       {toast && (
@@ -721,39 +544,8 @@ function Stat({ n, label }: { n: number; label: string }) {
   );
 }
 
-function Stepper({ qty, nombre, onChange }: { qty: number; nombre: string; onChange: (q: number) => void }) {
-  return (
-    <div className="flex items-center rounded-full border border-line-strong bg-surface shrink-0">
-      <button
-        onClick={() => onChange(qty - 1)}
-        aria-label={qty === 1 ? `Quitar ${nombre}` : `Uno menos de ${nombre}`}
-        className="min-w-[40px] min-h-[40px] flex items-center justify-center text-ink active:scale-90 transition"
-      >
-        {qty === 1 ? <Trash2 size={15} /> : <Minus size={16} />}
-      </button>
-      <span className="w-6 text-center text-sm font-bold text-ink" aria-live="polite">{qty}</span>
-      <button
-        onClick={() => onChange(qty + 1)}
-        disabled={qty >= 99}
-        aria-label={`Uno más de ${nombre}`}
-        className="min-w-[40px] min-h-[40px] flex items-center justify-center text-ink disabled:opacity-40 active:scale-90 transition"
-      >
-        <Plus size={16} />
-      </button>
-    </div>
-  );
-}
-
-function Carta({
-  productos, aceptaPedidos, resaltado, qtyOf, onAdd, onSetQty,
-}: {
-  productos: Product[];
-  aceptaPedidos: boolean;
-  resaltado: string | null;
-  qtyOf: (id: string) => number;
-  onAdd: (p: Product) => void;
-  onSetQty: (id: string, q: number) => void;
-}) {
+/** La carta como vidriera: nombre, descripción, precio y foto. Sin compra. */
+function Carta({ productos, resaltado }: { productos: Product[]; resaltado: string | null }) {
   // Agrupado por categoría respetando el orden que eligió el negocio
   // (sort_order): la primera aparición de cada categoría define su lugar.
   const grupos = useMemo(() => {
@@ -772,40 +564,22 @@ function Carta({
         <section key={cat}>
           {grupos.length > 1 && <h3 className="font-display font-bold text-base text-ink mb-1">{cat}</h3>}
           <ul className="divide-y divide-line">
-            {items.map(p => {
-              const qty = qtyOf(p.id);
-              return (
-                <li
-                  key={p.id}
-                  id={`prod-${p.id}`}
-                  className={`flex gap-3 py-3 scroll-mt-28 rounded-xl transition-colors duration-700 ${resaltado === p.id ? 'bg-brand-500/15 -mx-2 px-2' : ''}`}
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-sm text-ink">{p.name}</p>
-                    {p.description && <p className="text-xs text-muted mt-0.5 line-clamp-2">{p.description}</p>}
-                    <p className="text-sm font-bold text-ink mt-1">{formatMoney(Number(p.price))}</p>
-                  </div>
-                  <div className="relative shrink-0 flex flex-col items-end justify-between gap-2">
-                    {p.image_url ? (
-                      <img src={p.image_url} alt="" loading="lazy" decoding="async" className="w-20 h-20 rounded-xl object-cover bg-subtle" />
-                    ) : null}
-                    {aceptaPedidos && (
-                      qty > 0 ? (
-                        <Stepper qty={qty} nombre={p.name} onChange={q => onSetQty(p.id, q)} />
-                      ) : (
-                        <button
-                          onClick={() => onAdd(p)}
-                          aria-label={`Agregar ${p.name}`}
-                          className={`min-h-[40px] px-4 rounded-full bg-brand-500 text-white text-sm font-semibold flex items-center gap-1 shadow-sm active:scale-95 transition ${p.image_url ? '-mt-6 mr-1 ring-2 ring-canvas' : ''}`}
-                        >
-                          <Plus size={15} /> Agregar
-                        </button>
-                      )
-                    )}
-                  </div>
-                </li>
-              );
-            })}
+            {items.map(p => (
+              <li
+                key={p.id}
+                id={`prod-${p.id}`}
+                className={`flex gap-3 py-3 scroll-mt-28 rounded-xl transition-colors duration-700 ${resaltado === p.id ? 'bg-brand-500/15 -mx-2 px-2' : ''}`}
+              >
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm text-ink">{p.name}</p>
+                  {p.description && <p className="text-xs text-muted mt-0.5 line-clamp-2">{p.description}</p>}
+                  <p className="text-sm font-bold text-ink mt-1">{formatMoney(Number(p.price))}</p>
+                </div>
+                {p.image_url && (
+                  <img src={p.image_url} alt="" loading="lazy" decoding="async" className="w-20 h-20 rounded-xl object-cover bg-subtle shrink-0" />
+                )}
+              </li>
+            ))}
           </ul>
         </section>
       ))}

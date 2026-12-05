@@ -7,14 +7,13 @@
 // (webhooks configurados en el panel de MP); si es inválida, se descarta.
 //
 // Tipos que se atienden:
-//   payment                          pedidos (token del negocio, ?b=<business_id>)
 //   subscription_preapproval         alta/baja/pausa de una suscripción
 //   subscription_authorized_payment  cada cobro mensual de una suscripción
 //
 // Deploy: supabase functions deploy mp-webhook --no-verify-jwt
 // ============================================================
 
-import { admin, env, json, mpFetch, round2, sellerToken, validSignature } from '../_shared/mp.ts';
+import { admin, env, json, mpFetch, validSignature } from '../_shared/mp.ts';
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
@@ -31,8 +30,9 @@ Deno.serve(async (req) => {
   }
 
   try {
-    if (type === 'payment') await onPayment(dataId, url.searchParams.get('b'));
-    else if (type === 'subscription_preapproval' || type === 'preapproval') await onPreapproval(dataId);
+    // 'payment' suelto ya no interesa: eran los pedidos. Los cobros de las
+    // suscripciones llegan como authorized_payment.
+    if (type === 'subscription_preapproval' || type === 'preapproval') await onPreapproval(dataId);
     else if (type === 'subscription_authorized_payment' || type === 'authorized_payment') await onAuthorizedPayment(dataId);
     return json({ ok: true });
   } catch (err) {
@@ -41,62 +41,6 @@ Deno.serve(async (req) => {
     return json({ error: String(err) }, 500);
   }
 });
-
-// ------------------------------------------------------------
-// Pedidos
-// ------------------------------------------------------------
-interface MpPayment {
-  id: number; status: string; status_detail: string; external_reference: string | null;
-  transaction_amount: number; marketplace_fee?: number; fee_details?: { type: string; amount: number }[];
-  date_approved?: string;
-}
-
-async function onPayment(paymentId: string, businessId: string | null) {
-  const db = admin();
-  // Pagos de pedidos: con el token del negocio. Sin ?b= (p. ej. notificación
-  // de un cobro de suscripción por payment), con el de la plataforma.
-  const token = businessId ? await sellerToken(db, businessId) : env('MP_ACCESS_TOKEN');
-  if (!token) throw new Error(`sin token para el negocio ${businessId}`);
-
-  const p = await mpFetch<MpPayment>(`/v1/payments/${paymentId}`, token);
-  const ref = p.external_reference ?? '';
-  if (!ref.startsWith('order:')) return;
-  const orderId = ref.slice(6);
-
-  const { data: order } = await db.from('orders').select('id, business_id, user_id, status, total, commission_amount').eq('id', orderId).maybeSingle();
-  if (!order) return;
-  if (businessId && order.business_id !== businessId) throw new Error('el pago no corresponde al negocio');
-
-  const fee = round2(Number(p.marketplace_fee ?? p.fee_details?.find((f) => f.type === 'application_fee')?.amount ?? order.commission_amount));
-
-  await db.from('payments').upsert({
-    kind: 'order',
-    order_id: order.id,
-    business_id: order.business_id,
-    user_id: order.user_id,
-    amount: p.transaction_amount,
-    platform_fee: fee,
-    mp_payment_id: String(p.id),
-    status: p.status,
-    status_detail: p.status_detail,
-    raw: p as unknown as Record<string, unknown>,
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'mp_payment_id' });
-
-  if (p.status === 'approved' && ['pending_payment', 'expired', 'cancelled'].includes(order.status)) {
-    // Un monto distinto del pedido es un intento de pagar de menos.
-    if (Math.abs(Number(p.transaction_amount) - Number(order.total)) > 0.01) {
-      console.error('[mp-webhook] monto no coincide', order.id, p.transaction_amount, order.total);
-      return;
-    }
-    await db.from('orders').update({
-      status: 'paid', mp_payment_id: String(p.id), paid_at: p.date_approved ?? new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }).eq('id', order.id);
-  } else if ((p.status === 'refunded' || p.status === 'charged_back') && order.status !== 'refunded') {
-    await db.from('orders').update({ status: 'refunded', updated_at: new Date().toISOString() }).eq('id', order.id);
-  }
-}
 
 // ------------------------------------------------------------
 // Suscripciones

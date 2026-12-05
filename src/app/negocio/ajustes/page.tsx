@@ -27,7 +27,7 @@ const MAX_REPLY = 300;
 
 const EJEMPLOS = [
   '¡Hola! Gracias por escribirnos 🙌 Te respondemos en un ratito.',
-  '¡Hola! Atendemos de lunes a sábado de 8 a 20. Si querés pedir, lo hacés directo desde nuestra página en Pintó.',
+  '¡Hola! Atendemos de lunes a sábado de 8 a 20. La carta con precios está en nuestra página de Pintó.',
   '¡Gracias por tu mensaje! Ahora estamos con mucha gente, en cuanto podamos te contestamos 😊',
 ];
 
@@ -303,7 +303,7 @@ function ShareCard({ business }: { business: BusinessWithSettings }) {
 
   const share = async () => {
     void tap();
-    const text = `Pedí y pagá en ${business.name} desde Pintó 👇`;
+    const text = `Mirá la carta y las promos de ${business.name} en Pintó 👇`;
     if (typeof navigator.share === 'function') {
       try { await navigator.share({ title: business.name, text, url }); return; }
       catch (e) { if ((e as Error)?.name === 'AbortError') return; }
@@ -344,7 +344,7 @@ function ShareCard({ business }: { business: BusinessWithSettings }) {
 
       <div className="mt-5 rounded-2xl border border-line p-4 text-center">
         <p className="text-sm font-semibold text-ink">QR para el mostrador</p>
-        <p className="text-xs text-muted">El cliente lo escanea, ve tu carta y paga sin hacer fila.</p>
+        <p className="text-xs text-muted">El cliente lo escanea y ve tu carta, tus promos y cómo escribirte.</p>
         {qr ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={qr} alt={`Código QR de ${business.name}`} className="mx-auto mt-3 w-52 h-52 rounded-xl bg-white p-1" />

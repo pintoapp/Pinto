@@ -25,9 +25,9 @@ import {
  * negocio (y les llega un aviso, como mucho uno cada 12 h, ver 025).
  * Historia = 24 h en la barra de arriba de la portada.
  *
- * Una publicación puede vender: si se engancha a un producto o a una
- * promo, el cliente ve "Pedir" / "Ver promo" debajo de la foto. Es la
- * diferencia con Instagram, donde la venta termina en "escribinos al DM".
+ * Una publicación puede llevar un botón: si se engancha a un producto o a
+ * una promo, el cliente ve "Ver en la carta" / "Ver promo" debajo de la
+ * foto. En Pintó no se vende: el botón lleva gente al local.
  */
 
 type Kind = 'post' | 'story';
@@ -311,7 +311,7 @@ function PublicarInner() {
           {/* Vínculo */}
           {(products.length > 0 || campaigns.length > 0) && (
             <label className="block">
-              <span className="block text-sm font-semibold text-ink-soft mb-1.5">Botón para vender (opcional)</span>
+              <span className="block text-sm font-semibold text-ink-soft mb-1.5">Botón debajo de la foto (opcional)</span>
               <select
                 value={link}
                 onChange={(e) => setLink(e.target.value)}
@@ -319,7 +319,7 @@ function PublicarInner() {
               >
                 <option value="">Sin botón</option>
                 {products.length > 0 && (
-                  <optgroup label="Pedir un producto">
+                  <optgroup label="Mostrar un producto de la carta">
                     {products.map((p) => <option key={p.id} value={`p:${p.id}`}>{p.name} · {formatMoney(Number(p.price))}</option>)}
                   </optgroup>
                 )}
@@ -329,14 +329,14 @@ function PublicarInner() {
                   </optgroup>
                 )}
               </select>
-              <span className="block text-xs text-faint mt-1">Debajo de la foto aparece “Pedir” o “Ver promo”: tus seguidores compran sin escribirte.</span>
+              <span className="block text-xs text-faint mt-1">Debajo de la foto aparece “Ver en la carta” o “Ver promo”: tus seguidores ven el precio sin escribirte.</span>
             </label>
           )}
 
           {productsQ.isSuccess && products.length === 0 && campaigns.length === 0 && (
             <p className="text-xs text-muted">
               💡 Si cargás tu <Link href="/negocio/catalogo/" className="font-semibold text-brand-600 underline">catálogo</Link>,
-              cada publicación puede llevar un botón “Pedir” y vender sola.
+              cada publicación puede llevar un botón “Ver en la carta” con el precio.
             </p>
           )}
 

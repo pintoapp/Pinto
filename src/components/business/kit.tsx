@@ -9,7 +9,7 @@ import { supabase } from '@/lib/supabase';
 import { QueryState } from '@/components/shared/QueryState';
 
 /**
- * Piezas comunes de las pantallas del negocio (pedidos, catálogo, cobros,
+ * Piezas comunes de las pantallas del negocio (catálogo, publicar, plan,
  * publicar, plan, ajustes).
  *
  * Están juntas para que las seis se sientan la misma app: mismo encabezado,
@@ -276,7 +276,7 @@ export function BusinessGate({
       <div className="text-center py-16 px-6">
         <p className="text-5xl mb-3">🏪</p>
         <p className="font-display font-bold text-ink">Todavía no creaste tu negocio</p>
-        <p className="text-sm text-muted mt-1">Con tu negocio en Pintó publicás, vendés y cobrás desde el celular.</p>
+        <p className="text-sm text-muted mt-1">Con tu negocio en Pintó publicás tu carta y tus promos, y te encuentra gente nueva.</p>
         <Link href="/negocio/nuevo" className="mt-5 inline-flex items-center justify-center min-h-[48px] px-6 rounded-xl bg-brand-500 text-white font-bold">
           Crear mi negocio
         </Link>
@@ -296,7 +296,7 @@ export function BusinessGate({
  *
  * supabase-js, ante un 4xx/5xx, devuelve un FunctionsHttpError cuyo
  * mensaje es "Edge Function returned a non-2xx status code": inútil para el
- * dueño. El texto real ("Tu cuenta de Mercado Pago está desconectada")
+ * dueño. El texto real ("Ese plan no existe")
  * viene en el JSON de la respuesta.
  */
 export async function invokeFn<T>(name: string, body: Record<string, unknown>): Promise<T> {

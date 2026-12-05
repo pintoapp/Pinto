@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Users, Bell, User, LayoutDashboard, MessageCircle, Receipt, PlusSquare } from 'lucide-react';
+import { Home, Users, Bell, User, LayoutDashboard, MessageCircle, Tag, PlusSquare } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { useUnreadCount } from '@/lib/inbox';
 import { tap } from '@/lib/haptics';
@@ -40,7 +40,7 @@ const userNav = [
 
 const businessNav = [
   { href: '/negocio', label: 'Panel', icon: LayoutDashboard },
-  { href: '/negocio/pedidos', label: 'Pedidos', icon: Receipt },
+  { href: '/negocio/campanas', label: 'Promos', icon: Tag },
   { href: '/negocio/publicar', label: 'Publicar', icon: PlusSquare },
   { href: '/negocio/mensajes', label: 'Mensajes', icon: MessageCircle },
   { href: '/avisos', label: 'Avisos', icon: Bell, conGlobo: true },

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { consumirVolver } from '@/lib/cart';
+import { consumirVolver } from '@/lib/volver';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth';

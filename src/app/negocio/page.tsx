@@ -24,20 +24,6 @@ export default function NegocioDashboard() {
   // dueño terminaba con dos.
   const { business, isLoading, error: businessError, refetch: refetchBusiness, isFetching: fetchingBusiness } = useMyBusiness();
 
-  // Pedidos pagos sin aceptar: el globito del acceso a Pedidos.
-  const { data: pedidosNuevos } = useQuery({
-    queryKey: ['negocio', 'pedidos_nuevos', business?.id],
-    queryFn: async () => {
-      const { count, error } = await supabase.from('orders')
-        .select('id', { count: 'exact', head: true })
-        .eq('business_id', business!.id).eq('status', 'paid');
-      if (error) throw error;
-      return count ?? 0;
-    },
-    enabled: !!business?.id,
-    refetchInterval: 30_000,
-  });
-
   // Solo conteos: con head:true PostgREST devuelve el número sin bajar filas.
   // Antes `count: 'exact'` sin head traía además todas las filas (hasta
   // 1000) solo para tirarlas.
@@ -226,7 +212,7 @@ export default function NegocioDashboard() {
       {business.status === 'active' && <EstadoVisibilidad businessId={business.id} verified={business.is_verified} />}
 
       <div className="px-4 pb-4">
-        <NegocioHub businessId={business.id} badges={{ pedidos: pedidosNuevos ?? 0 }} />
+        <NegocioHub businessId={business.id} badges={{ reservas: stats?.reservations ?? 0 }} />
       </div>
 
       {/* Stats */}

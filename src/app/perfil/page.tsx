@@ -111,7 +111,7 @@ function UserProfile() {
         </div>
       )}
 
-      {/* Avisos push: desde acá se activan con contexto (pedido listo, respuestas). */}
+      {/* Avisos push: desde acá se activan con contexto (planes, respuestas). */}
       <div className="px-4 pb-4 empty:hidden">
         <PushCard />
       </div>
@@ -121,11 +121,6 @@ function UserProfile() {
         <Link href="/perfil/editar" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
           <span className="text-xl">✏️</span>
           <span className="font-medium text-sm">Editar perfil</span>
-          <ChevronRight size={16} className="ml-auto text-faint" />
-        </Link>
-        <Link href="/pedidos" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
-          <span className="text-xl">🛍️</span>
-          <span className="font-medium text-sm">Mis pedidos</span>
           <ChevronRight size={16} className="ml-auto text-faint" />
         </Link>
         <Link href="/reservas" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
