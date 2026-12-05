@@ -9,6 +9,7 @@ import { startPwa, setBadge } from '@/lib/pwa';
 import { safeRoute } from '@/lib/pushNotifications';
 import { useUnreadCount, UNREAD_KEY, AVISOS_KEY } from '@/lib/inbox';
 import { PwaPrompts } from '@/components/pwa/PwaPrompts';
+import { FirstRun } from '@/components/pwa/FirstRun';
 import { useRouter, usePathname } from 'next/navigation';
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary';
 import { TemaProvider } from '@/lib/theme';
@@ -130,6 +131,7 @@ export function Providers({ children }: { children: ReactNode }) {
         <NotificationRouter />
         <RouteErrorBoundary>{children}</RouteErrorBoundary>
         <PwaPrompts />
+        <FirstRun />
       </AuthProvider>
       </TemaProvider>
     </QueryClientProvider>

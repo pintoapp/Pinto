@@ -12,7 +12,6 @@ import { PageSpinner } from '@/components/shared/PageSpinner';
 import { tap } from '@/lib/haptics';
 import { SkeletonLista } from '@/components/shared/Skeleton';
 import { PullToRefresh } from '@/components/shared/PullToRefresh';
-import { Onboarding } from '@/components/shared/Onboarding';
 import { DistanceBadge } from '@/components/shared/DistanceBadge';
 import { UsarUbicacionBoton } from '@/components/shared/UsarUbicacion';
 import { useUserLocation, haversineDistance } from '@/lib/geolocation';
@@ -125,7 +124,6 @@ export default function HomePage() {
       queryClient.invalidateQueries({ queryKey: ['posts_feed'] }),
     ])}>
     <div className="max-w-lg mx-auto">
-      <Onboarding />
       {/* Header */}
       <header className="px-4 pt-6 pb-3 flex items-center justify-between">
         <div>

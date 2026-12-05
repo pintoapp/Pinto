@@ -37,6 +37,7 @@ export const isIOS = () =>
   /iPad|iPhone|iPod/.test(ua()) ||
   (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 export const isAndroid = () => /Android/i.test(ua());
+export const isMobile = () => isAndroid() || isIOS();
 /** Navegadores embebidos (WhatsApp, Instagram, Facebook): no instalan ni reciben push. */
 export const isInAppBrowser = () => /FBAN|FBAV|Instagram|WhatsApp|Line\/|; wv\)/i.test(ua());
 
@@ -286,7 +287,12 @@ export async function enablePush(): Promise<void> {
   }
   const reg = await readyRegistration();
   if (!reg) throw new Error('La app todavía se está instalando. Probá de nuevo en unos segundos.');
-  await saveSubscription(await subscribe(reg));
+  const sub = await subscribe(reg);
+  // Sin sesión (la pantalla de avisos aparece antes del login) el permiso y
+  // la suscripción quedan en el navegador; syncPush() la asocia a la cuenta
+  // apenas la persona entra.
+  const { data } = await supabase.auth.getSession();
+  if (data.session) await saveSubscription(sub);
   emit();
 }
 

@@ -20,7 +20,8 @@ import { tap, exito } from '@/lib/haptics';
  * para esto, y si alguien reinstala, volver a verlo tampoco molesta.
  */
 
-const CLAVE = 'pinto-onboarding-visto';
+export const ONBOARDING_KEY = 'pinto-onboarding-visto';
+const CLAVE = ONBOARDING_KEY;
 
 const PASOS = [
   {
@@ -40,7 +41,8 @@ const PASOS = [
   },
 ];
 
-export function Onboarding() {
+/** `onDone`: lo usa FirstRun para pasar a la pantalla de avisos al terminar. */
+export function Onboarding({ onDone }: { onDone?: () => void } = {}) {
   const router = useRouter();
   const [abierto, setAbierto] = useState(false);
   const [paso, setPaso] = useState(0);
@@ -56,6 +58,7 @@ export function Onboarding() {
   const cerrar = () => {
     setAbierto(false);
     try { localStorage.setItem(CLAVE, '1'); } catch { /* ya está */ }
+    onDone?.();
   };
 
   if (!abierto) return null;
