@@ -86,7 +86,7 @@ Supabase Dashboard → Edge Functions → **Secrets**:
 | `MP_CLIENT_ID` | Client ID de la aplicación |
 | `MP_CLIENT_SECRET` | Client Secret de la aplicación |
 | `MP_WEBHOOK_SECRET` | Clave secreta de Webhooks |
-| `SITE_URL` | `https://nahufigueroa97.github.io/Pinto` (o el dominio propio) |
+| `SITE_URL` | `https://pintoapp.github.io/Pinto` (o el dominio propio) |
 | `MP_USE_PKCE` | `true` solo si activaste PKCE en la aplicación |
 
 ### 3. Desplegar las funciones

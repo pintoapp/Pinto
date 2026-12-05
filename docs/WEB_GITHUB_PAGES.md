@@ -9,7 +9,7 @@ ninguna parte.
 Es la misma app: `output: 'export'` genera un sitio estático completo, así
 que la web ES la app (PWA). No hay que mantener dos cosas.
 
-Tu URL va a ser: **`https://nahufigueroa97.github.io/Pinto/`**
+Tu URL va a ser: **`https://pintoapp.github.io/Pinto/`**
 
 ---
 
@@ -48,7 +48,7 @@ Creá estos dos (el nombre tiene que ser exacto):
 
 Pestaña **Actions** → vas a ver "Publicar web" corriendo. Tarda unos 2-3
 minutos. Cuando termina con el tilde verde, entrá a
-`https://nahufigueroa97.github.io/Pinto/`.
+`https://pintoapp.github.io/Pinto/`.
 
 De ahí en adelante se republica sola con cada push a `main`.
 
@@ -77,7 +77,7 @@ Esto es opcional y va aparte. Android busca la prueba de propiedad en
 **la raíz del dominio**:
 
 ```
-https://nahufigueroa97.github.io/.well-known/assetlinks.json
+https://pintoapp.github.io/.well-known/assetlinks.json
                                 ^^^^^^^^^^^^ acá, sin /Pinto/
 ```
 
@@ -89,7 +89,7 @@ gratis:
 2. Adentro, un archivo en `.well-known/assetlinks.json` con el contenido de
    `docs/assetlinks.ejemplo.json` de este repo, reemplazando la huella
 3. Settings → Pages → Source: **Deploy from a branch** → `main` / `/ (root)`
-4. En `android/gradle.properties`: `pintoAppLinkHost=nahufigueroa97.github.io`
+4. En `android/gradle.properties`: `pintoAppLinkHost=pintoapp.github.io`
 5. Recompilá la app
 
 La "huella" (SHA-256) sale de:
