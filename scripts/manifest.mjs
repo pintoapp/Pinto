@@ -7,6 +7,8 @@
 import { writeFileSync } from 'node:fs';
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH || '';
+// Origen público (sin barra final), p. ej. https://pintoapp.github.io
+const SITE = (process.env.NEXT_PUBLIC_SITE_ORIGIN || '').replace(/\/$/, '');
 const icon = (src) => `${BASE}/icons/${src}`;
 
 const manifest = {
@@ -25,6 +27,9 @@ const manifest = {
     background_color: '#0B0F14',
     theme_color: '#FF6B4A',
     categories: ['lifestyle', 'social', 'food', 'shopping'],
+    // Para que la portada sepa si Pintó ya está instalada en este teléfono
+    // (navigator.getInstalledRelatedApps) y no ofrezca instalarla de nuevo.
+    related_applications: SITE ? [{ platform: 'webapp', url: `${SITE}${BASE}/manifest.webmanifest` }] : [],
     icons: [
       { src: icon('icon-192.png'), sizes: '192x192', type: 'image/png', purpose: 'any' },
       { src: icon('icon-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any' },

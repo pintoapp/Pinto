@@ -4,6 +4,7 @@ import './globals.css';
 import { Providers } from '@/components/providers/Providers';
 import { BottomNav } from '@/components/layout/BottomNav';
 import { SCRIPT_ANTI_PARPADEO } from '@/lib/theme';
+import { SCRIPT_PORTADA } from '@/lib/portada';
 
 // Self-hosted: next/font descarga las fuentes en build time y las empaqueta
 // en el APK. Sin esto no hay tipografía de marca offline.
@@ -72,11 +73,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           de noche encandila.
         */}
         <script dangerouslySetInnerHTML={{ __html: SCRIPT_ANTI_PARPADEO }} />
+        {/* En el navegador del celular solo se ve la portada de instalación (lib/portada.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: SCRIPT_PORTADA }} />
         <Providers>
-          <main className="min-h-[100dvh]">
-            {children}
-          </main>
-          <BottomNav />
+          <div id="app">
+            <main className="min-h-[100dvh]">
+              {children}
+            </main>
+            <BottomNav />
+          </div>
         </Providers>
       </body>
     </html>

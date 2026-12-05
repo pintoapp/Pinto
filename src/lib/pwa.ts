@@ -23,6 +23,7 @@ const listeners = new Set<Listener>();
 let deferredInstall: (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null = null;
 let waitingWorker: ServiceWorker | null = null;
 let started = false;
+let installedNow = false;
 
 function emit() {
   listeners.forEach((fn) => { try { fn(); } catch { /* un listener roto no corta a los demás */ } });
@@ -95,6 +96,7 @@ export function startPwa(onNavigate: (route: string) => void, onPush: (route: st
     });
     window.addEventListener('appinstalled', () => {
       deferredInstall = null;
+      installedNow = true;
       emit();
     });
 
@@ -157,6 +159,22 @@ export function applyUpdate() {
 // ------------------------------------------------------------
 // Instalación
 // ------------------------------------------------------------
+
+/** Se instaló durante esta visita (botón o menú del navegador: dispara `appinstalled`). */
+export const justInstalled = () => installedNow;
+
+/**
+ * ¿Pintó ya está instalada en este teléfono, aunque ahora se abrió en el
+ * navegador? Solo Chrome de Android lo sabe (related_applications del
+ * manifest); el resto devuelve false y se ofrece instalar igual.
+ */
+export async function alreadyInstalled(): Promise<boolean> {
+  try {
+    const nav = navigator as Navigator & { getInstalledRelatedApps?: () => Promise<unknown[]> };
+    if (!nav.getInstalledRelatedApps) return false;
+    return (await nav.getInstalledRelatedApps()).length > 0;
+  } catch { return false; }
+}
 
 export const canPromptInstall = () => deferredInstall !== null && !isStandalone();
 

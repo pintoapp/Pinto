@@ -2,7 +2,8 @@
 
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { esPortada } from '@/lib/portada';
 import { startNotificationPolling, stopNotificationPolling, onNotificationsChanged } from '@/lib/notifications';
 import { onNavigationRequest, navigateTo, requestNavigation } from '@/lib/navigation';
 import { startPwa, setBadge } from '@/lib/pwa';
@@ -108,7 +109,13 @@ function RouteErrorBoundary({ children }: { children: ReactNode }) {
   return <ErrorBoundary key={pathname}>{children}</ErrorBoundary>;
 }
 
+const sinCambios = () => () => {};
+
 export function Providers({ children }: { children: ReactNode }) {
+  // En la portada de instalación la app no se monta: ni pantallas ni
+  // consultas. NotificationManager sí, porque registra el service worker y
+  // escucha el beforeinstallprompt que habilita el botón "Instalar".
+  const portada = useSyncExternalStore(sinCambios, esPortada, () => false);
   const [queryClient] = useState(() => new QueryClient({
     defaultOptions: {
       queries: {
@@ -129,7 +136,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <AuthProvider>
         <NotificationManager />
         <NotificationRouter />
-        <RouteErrorBoundary>{children}</RouteErrorBoundary>
+        {!portada && <RouteErrorBoundary>{children}</RouteErrorBoundary>}
         <PwaPrompts />
         <FirstRun />
       </AuthProvider>

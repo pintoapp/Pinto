@@ -152,3 +152,7 @@ body.keyboard-open .bottom-nav { display: none; }
 @supports (-webkit-touch-callout: none) {
   input, textarea, select { font-size: max(16px, 1em); }
 }
+
+/* Portada de instalación (lib/portada.ts): en el navegador del celular la
+   app no se muestra, ni siquiera el HTML estático antes de hidratar. */
+html[data-portada] #app { display: none; }

@@ -8,31 +8,33 @@ import {
 } from 'lucide-react';
 import {
   BASE, installMode, isMobile, isStandalone, onPwaChange, openInChrome, promptInstall,
-  pushState, enablePush, isSamsungBrowser, type InstallMode,
+  pushState, enablePush, isSamsungBrowser, justInstalled, alreadyInstalled, type InstallMode,
 } from '@/lib/pwa';
+import { esPortada } from '@/lib/portada';
 import { setPushActive } from '@/lib/notifications';
 import { Onboarding, ONBOARDING_KEY } from '@/components/shared/Onboarding';
 import { tap, exito, error as hapticError } from '@/lib/haptics';
 
 /**
- * Primer contacto con Pintó, en este orden:
+ * Primer contacto con Pintó.
  *
- *   1. INSTALAR. Apenas se abre el link en un celular, sin instalar: una
- *      pantalla completa que explica qué es y deja instalar con un toque
- *      (o guía según el navegador). Un cartelito abajo se ignora; esto no.
- *      "Seguir en el navegador" la cierra hasta la próxima visita.
- *   2. PRESENTACIÓN (3 pasos), una sola vez.
- *   3. AVISOS. Pantalla completa propia para pedir el permiso. Es lo que
+ * EN EL NAVEGADOR DEL CELULAR (lib/portada.ts): solo la portada. Descripción
+ * y botón de instalar, sin la app detrás y sin "seguir en el navegador".
+ * Terminada la instalación queda un "¡Listo!" y nada más: la persona vuelve
+ * a donde tocó el link y abre Pintó desde el ícono.
+ *
+ * EN LA APP INSTALADA (o en la compu), la primera vez:
+ *   1. PRESENTACIÓN (3 pasos), una sola vez.
+ *   2. AVISOS. Pantalla completa propia para pedir el permiso. Es lo que
  *      hace volver a la gente: si queda escondido en el perfil, nadie lo
  *      activa. El permiso se pide recién al tocar el botón (iOS y Firefox
  *      ignoran el pedido si no sale de un toque) y con contexto, porque un
  *      "no" del sistema ya no se puede volver a preguntar desde la app.
  */
 
-const INSTALL_SKIP = 'pinto:install-skip';   // sessionStorage: hasta la próxima visita
 const PUSH_ASKED = 'pinto:push-asked';       // localStorage: "más tarde" lo pospone 3 días
 
-type Etapa = 'install' | 'installed-ok' | 'onboarding' | 'push' | null;
+type Etapa = 'install' | 'installed-ok' | 'ya-instalada' | 'onboarding' | 'push' | null;
 
 const leer = (s: Storage | undefined, k: string) => { try { return s?.getItem(k) ?? null; } catch { return null; } };
 const escribir = (s: Storage | undefined, k: string, v: string) => { try { s?.setItem(k, v); } catch { /* storage bloqueado */ } };
@@ -48,17 +50,17 @@ export function FirstRun() {
   const [montado, setMontado] = useState(false);
 
   const siguiente = useCallback(async (desde: Etapa) => {
-    if (desde === null || desde === 'install') {
-      const enNavegadorDelCelu = isMobile() && !isStandalone();
-      // Desde un mail (cambiar contraseña) o una página legal no se corta el paso.
-      const sinPortada = /\/(instalar|actualizar-clave|recuperar-clave|privacidad|seguridad-infantil)/.test(window.location.pathname);
-      if (desde === null && enNavegadorDelCelu && !sinPortada && !leer(globalThis.sessionStorage, INSTALL_SKIP)) {
-        setEtapa('install');
+    if (desde === null) {
+      if (esPortada()) {
+        setEtapa((await alreadyInstalled()) ? 'ya-instalada' : 'install');
         return;
       }
+      // Celular, en el navegador, por un link de mail o una página legal:
+      // se muestra esa página y nada encima.
+      if (isMobile() && !isStandalone()) return;
     }
     if (/\/(actualizar-clave|recuperar-clave)/.test(window.location.pathname)) { setEtapa(null); return; }
-    if ((desde === null || desde === 'install' || desde === 'installed-ok') && !leer(globalThis.localStorage, ONBOARDING_KEY)) {
+    if (desde === null && !leer(globalThis.localStorage, ONBOARDING_KEY)) {
       setEtapa('onboarding');
       return;
     }
@@ -77,13 +79,9 @@ export function FirstRun() {
   return createPortal(
     <div className="fixed inset-0 z-[80] bg-canvas overflow-y-auto"
       style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      {etapa === 'install' && (
-        <PantallaInstalar
-          onInstalada={() => setEtapa('installed-ok')}
-          onSaltar={() => { escribir(globalThis.sessionStorage, INSTALL_SKIP, '1'); void siguiente('install'); }}
-        />
-      )}
-      {etapa === 'installed-ok' && <PantallaInstalada onSeguir={() => void siguiente('installed-ok')} />}
+      {etapa === 'install' && <PantallaInstalar onInstalada={() => setEtapa('installed-ok')} />}
+      {etapa === 'installed-ok' && <PantallaInstalada />}
+      {etapa === 'ya-instalada' && <PantallaInstalada yaEstaba />}
       {etapa === 'push' && (
         <PantallaAvisos onListo={() => {
           escribir(globalThis.localStorage, PUSH_ASKED, String(Date.now() + 3 * 86_400_000));
@@ -125,9 +123,13 @@ const BENEFICIOS = [
   { Icon: MessageCircle, t: 'Hablás con los negocios', d: 'Sin buscar el WhatsApp ni el Instagram de nadie.' },
 ];
 
-function PantallaInstalar({ onInstalada, onSaltar }: { onInstalada: () => void; onSaltar: () => void }) {
+function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
   const modo = useSyncExternalStore<InstallMode>(onPwaChange, installMode, () => 'desktop');
+  const instaladaPorMenu = useSyncExternalStore(onPwaChange, justInstalled, () => false);
   const [copiado, setCopiado] = useState(false);
+
+  // Instalada desde el menú del navegador (⋮ → Instalar app), sin el botón.
+  useEffect(() => { if (instaladaPorMenu) { void exito(); onInstalada(); } }, [instaladaPorMenu, onInstalada]);
 
   const instalar = async () => {
     void tap();
@@ -226,11 +228,6 @@ function PantallaInstalar({ onInstalada, onSaltar }: { onInstalada: () => void; 
             )}
           </div>
         )}
-
-        <button onClick={() => { void tap(); onSaltar(); }}
-          className="w-full min-h-[44px] text-sm font-medium text-faint">
-          Seguir en el navegador
-        </button>
       </div>
 
       {/* iPhone: flecha que señala la barra de Safari, abajo */}
@@ -249,19 +246,36 @@ function PantallaInstalar({ onInstalada, onSaltar }: { onInstalada: () => void; 
   );
 }
 
-function PantallaInstalada({ onSeguir }: { onSeguir: () => void }) {
+/**
+ * Fin del recorrido en el navegador: no hay botón ni "seguir". La persona
+ * vuelve a donde tocó el link y abre Pintó desde el ícono.
+ */
+function PantallaInstalada({ yaEstaba = false }: { yaEstaba?: boolean }) {
   return (
-    <div className="max-w-md mx-auto min-h-full flex flex-col items-center justify-center text-center px-8">
-      <div className="w-24 h-24 rounded-full bg-green-500 text-white flex items-center justify-center animate-bounce-in shadow-xl">
-        <Check size={48} strokeWidth={3} aria-hidden />
+    <div className="max-w-md mx-auto min-h-full flex flex-col items-center justify-center text-center px-8 py-10">
+      <div className="relative">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`${BASE}/icons/icon-192.png`} alt="" width={104} height={104}
+          className="rounded-[26px] shadow-2xl animate-bounce-in" />
+        <span className="absolute -right-3 -bottom-3 w-11 h-11 rounded-full bg-green-500 text-white flex items-center justify-center shadow-lg ring-4 ring-canvas animate-bounce-in"
+          style={{ animationDelay: '.35s', animationFillMode: 'both' }}>
+          <Check size={24} strokeWidth={3} aria-hidden />
+        </span>
       </div>
-      <h1 className="mt-6 text-2xl font-display font-extrabold text-ink animate-slide-up">¡Pintó quedó instalada!</h1>
-      <p className="mt-2 text-sm text-muted animate-slide-up" style={{ animationDelay: '.1s' }}>
-        Ya la tenés en tu pantalla de inicio. Abrila desde ahí para usarla a pantalla completa.
+      <h1 className="mt-8 text-2xl font-display font-extrabold text-ink animate-slide-up" style={{ animationDelay: '.2s' }}>
+        {yaEstaba ? 'Ya tenés Pintó instalada' : '¡Listo, Pintó ya está en tu celular!'}
+      </h1>
+      <p className="mt-3 text-sm text-muted animate-slide-up" style={{ animationDelay: '.3s' }}>
+        Buscá el ícono de Pintó en tu pantalla de inicio y abrila desde ahí.
       </p>
-      <div className="w-full mt-8 animate-slide-up" style={{ animationDelay: '.2s' }}>
-        <BotonGrande onClick={() => { void tap(); onSeguir(); }}>Seguir</BotonGrande>
-      </div>
+      {!yaEstaba && (
+        <p className="mt-2 text-xs text-faint animate-slide-up" style={{ animationDelay: '.4s' }}>
+          Puede tardar unos segundos en aparecer.
+        </p>
+      )}
+      <p className="mt-8 text-sm font-medium text-ink-soft animate-fade-in" style={{ animationDelay: '.6s', animationFillMode: 'both' }}>
+        Ya podés cerrar esta página.
+      </p>
     </div>
   );
 }
