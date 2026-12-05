@@ -5,6 +5,7 @@ import { consumirVolver } from '@/lib/cart';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth';
+import { isEmailNotConfirmed, resendConfirmation } from '@/lib/emailConfirm';
 import { Eye, EyeOff, ArrowLeft } from 'lucide-react';
 
 export default function LoginPage() {
@@ -15,17 +16,22 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [sinConfirmar, setSinConfirmar] = useState(false);
+  const [reenvio, setReenvio] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) { setError('Completá todos los campos'); return; }
     setLoading(true);
     setError('');
+    setSinConfirmar(false);
+    setReenvio('');
     try {
       await signIn(email, password);
       router.push(consumirVolver());
     } catch (err: any) {
       setError(err.message || 'Error al iniciar sesión');
+      setSinConfirmar(isEmailNotConfirmed(String(err.cause ?? '')));
     } finally {
       setLoading(false);
     }
@@ -51,7 +57,20 @@ export default function LoginPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">{error}</div>
+            <div role="alert" className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-3 rounded-xl border border-red-100">
+              {error}
+              {sinConfirmar && (
+                <button type="button" disabled={reenvio === 'enviando' || reenvio === 'ok'}
+                  onClick={async () => {
+                    setReenvio('enviando');
+                    try { await resendConfirmation(email); setReenvio('ok'); }
+                    catch (e) { setReenvio((e as Error).message); }
+                  }}
+                  className="block mt-2 min-h-[36px] font-semibold underline disabled:no-underline">
+                  {reenvio === 'enviando' ? 'Enviando…' : reenvio === 'ok' ? 'Listo, revisá tu correo ✓' : reenvio || 'Mandarme el mail de nuevo'}
+                </button>
+              )}
+            </div>
           )}
 
           <div>

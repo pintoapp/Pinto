@@ -51,7 +51,7 @@ export function BottomNav() {
   const { role } = useAuth();
   const sinLeer = useUnreadCount();
 
-  if (pathname?.startsWith('/login') || pathname?.startsWith('/registro') || pathname?.startsWith('/instalar')) return null;
+  if (pathname?.startsWith('/login') || pathname?.startsWith('/registro') || pathname?.startsWith('/instalar') || pathname?.startsWith('/confirmado')) return null;
   if (role === 'admin' && pathname?.startsWith('/admin')) return null;
 
   const navItems = role === 'business' ? businessNav : userNav;

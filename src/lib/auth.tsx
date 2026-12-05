@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { authErrorEs, confirmRedirect } from './emailConfirm';
 import type { Profile, UserRole } from '@/types/database';
 import { initPushNotifications, unregisterPush } from '@/lib/pushNotifications';
 import type { User } from '@supabase/supabase-js';
@@ -44,16 +45,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) throw error;
+    // El mensaje original queda en `cause` para reconocer "Email not confirmed".
+    if (error) throw new Error(authErrorEs(error.message), { cause: error.message });
   }, []);
 
   const signUp = useCallback(async (email: string, password: string, fullName: string, role: UserRole = 'user') => {
     const { error, data } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { full_name: fullName, role } },
+      // El link del mail de confirmación vuelve a /confirmado/ (lib/emailConfirm.ts).
+      options: { data: { full_name: fullName, role }, emailRedirectTo: confirmRedirect() },
     });
-    if (error) throw error;
+    if (error) throw new Error(authErrorEs(error.message));
+    // Con la confirmación activada, un mail ya registrado no da error: Supabase
+    // devuelve un usuario sin identidades y no manda nada. Sin esto la
+    // persona se quedaba esperando un mail que nunca llega.
+    if (data.user && data.user.identities?.length === 0) {
+      throw new Error(authErrorEs('User already registered'));
+    }
     // Profile is created by DB trigger
     if (data.user) {
       // Wait a moment for trigger to execute

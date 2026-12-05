@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { Eye, EyeOff, ArrowLeft, User, Store, MailCheck } from 'lucide-react';
 import type { UserRole } from '@/types/database';
+import { resendConfirmation } from '@/lib/emailConfirm';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -21,6 +22,13 @@ export default function RegisterPage() {
   const [error, setError] = useState('');
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [pendingConfirmation, setPendingConfirmation] = useState(false);
+  const [reenvio, setReenvio] = useState<'' | 'enviando' | 'ok' | string>('');
+
+  const reenviar = async () => {
+    setReenvio('enviando');
+    try { await resendConfirmation(email); setReenvio('ok'); }
+    catch (err) { setReenvio((err as Error).message); }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -75,7 +83,18 @@ export default function RegisterPage() {
           </Link>
           <button
             type="button"
-            onClick={() => setPendingConfirmation(false)}
+            onClick={reenviar}
+            disabled={reenvio === 'enviando' || reenvio === 'ok'}
+            className="mt-3 w-full min-h-[44px] rounded-xl border border-line-strong text-sm font-semibold text-ink-soft disabled:opacity-60"
+          >
+            {reenvio === 'enviando' ? 'Enviando…' : reenvio === 'ok' ? 'Te lo mandamos de nuevo ✓' : 'No me llegó, mandarlo de nuevo'}
+          </button>
+          {reenvio && reenvio !== 'enviando' && reenvio !== 'ok' && (
+            <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">{reenvio}</p>
+          )}
+          <button
+            type="button"
+            onClick={() => { setReenvio(''); setPendingConfirmation(false); }}
             className="mt-3 min-h-[44px] text-sm text-muted font-medium"
           >
             Me equivoqué de mail

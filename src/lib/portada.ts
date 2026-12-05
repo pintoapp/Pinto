@@ -7,13 +7,13 @@
  * el link (WhatsApp, Instagram) y abre Pintó desde el ícono.
  *
  * Excepciones, que sí se ven en el navegador: lo que llega por mail
- * (recuperar y cambiar la contraseña), las páginas legales y /instalar.
+ * (confirmar la cuenta, recuperar y cambiar la contraseña), las páginas legales y /instalar.
  *
  * Este módulo no es 'use client' a propósito: el layout (servidor) mete el
  * script en el HTML para que la app no llegue a pintarse antes de hidratar.
  */
 
-export const RUTAS_SIN_PORTADA = '\\/(instalar|actualizar-clave|recuperar-clave|privacidad|seguridad-infantil)';
+export const RUTAS_SIN_PORTADA = '\\/(instalar|confirmado|actualizar-clave|recuperar-clave|privacidad|seguridad-infantil)';
 
 /**
  * Corre antes de que React hidrate. Marca <html data-portada> (el CSS de

@@ -59,7 +59,7 @@ export function FirstRun() {
       // se muestra esa página y nada encima.
       if (isMobile() && !isStandalone()) return;
     }
-    if (/\/(actualizar-clave|recuperar-clave)/.test(window.location.pathname)) { setEtapa(null); return; }
+    if (/\/(confirmado|actualizar-clave|recuperar-clave)/.test(window.location.pathname)) { setEtapa(null); return; }
     if (desde === null && !leer(globalThis.localStorage, ONBOARDING_KEY)) {
       setEtapa('onboarding');
       return;
