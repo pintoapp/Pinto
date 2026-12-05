@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { ArrowLeft, X, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { FunctionsHttpError } from '@supabase/supabase-js';
@@ -96,7 +97,9 @@ export function BottomSheet({
 
   if (!open) return null;
 
-  return (
+  // Portal al body: dentro de un ancestro con transform (PullToRefresh) el
+  // z-index no le gana a la barra inferior.
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center" role="dialog" aria-modal="true" aria-label={title}>
       <button
         type="button"
@@ -130,7 +133,7 @@ export function BottomSheet({
         {!footer && <div className="pb-[env(safe-area-inset-bottom,0px)]" />}
       </div>
     </div>
-  );
+  , document.body);
 }
 
 /**

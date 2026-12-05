@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 /**
@@ -69,7 +70,9 @@ export function BottomSheet({
     inicioY.current = null;
   };
 
-  return (
+  // Portal al body: dentro de un ancestro con transform (PullToRefresh) el
+  // z-index no le gana a la barra inferior.
+  return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center" role="presentation">
       <div className="absolute inset-0 bg-black/50 animate-fade-in" onClick={onClose} aria-hidden />
       <div
@@ -117,5 +120,5 @@ export function BottomSheet({
         )}
       </div>
     </div>
-  );
+  , document.body);
 }

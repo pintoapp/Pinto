@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { X } from 'lucide-react';
 import { tap, exito } from '@/lib/haptics';
@@ -62,7 +63,10 @@ export function Onboarding() {
   const ultimo = paso === PASOS.length - 1;
   const actual = PASOS[paso];
 
-  return (
+  // Portal al body: la portada envuelve todo en PullToRefresh, que usa
+  // transform y crea su propio contexto de apilado. Adentro, el z-[60] no le
+  // ganaba a la barra inferior (z-50) y tapaba el botón "Siguiente".
+  return createPortal(
     // Recortes del notch y del home indicator: en la PWA instalada (pantalla
     // completa) la X quedaba debajo de la isla y el botón principal pegado
     // a la barra de gestos.
@@ -126,5 +130,5 @@ export function Onboarding() {
         )}
       </div>
     </div>
-  );
+  , document.body);
 }
