@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Bell, BellOff, BellRing, Smartphone } from 'lucide-react';
-import { pushState, enablePush, onPwaChange, type PushState } from '@/lib/pwa';
+import { pushState, enablePush, onPwaChange, openInChrome, type PushState } from '@/lib/pwa';
 import { setPushActive } from '@/lib/notifications';
 import { exito, error as hapticError } from '@/lib/haptics';
 
@@ -46,6 +46,24 @@ export function PushCard({ compact = false }: { compact?: boolean }) {
       refrescar();
     }
   };
+
+  if (estado === 'use-chrome') {
+    return (
+      <div className="rounded-2xl border border-line bg-surface p-4">
+        <div className="flex items-start gap-3">
+          <Smartphone className="text-brand-500 shrink-0 mt-0.5" size={20} aria-hidden />
+          <div className="flex-1">
+            <p className="text-sm font-bold text-ink">Para recibir avisos, abrí Pintó en Chrome</p>
+            <p className="text-xs text-muted mt-1">El navegador de tu teléfono no permite notificaciones de apps web.</p>
+          </div>
+        </div>
+        <button onClick={() => openInChrome()}
+          className="mt-3 w-full min-h-[44px] rounded-xl bg-brand-500 text-white text-sm font-bold">
+          Abrir en Chrome
+        </button>
+      </div>
+    );
+  }
 
   if (estado === 'ios-install') {
     return (

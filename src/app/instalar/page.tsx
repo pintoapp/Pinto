@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { Share, PlusSquare, MoreVertical, Download, Check, Chrome, Compass } from 'lucide-react';
-import { installMode, onPwaChange, promptInstall, openInChrome, isIOS, type InstallMode } from '@/lib/pwa';
+import { installMode, onPwaChange, promptInstall, openInChrome, isIOS, isSamsungBrowser, type InstallMode } from '@/lib/pwa';
 import { PushCard } from '@/components/pwa/PushCard';
 import { exito } from '@/lib/haptics';
 
@@ -89,10 +89,36 @@ export default function InstalarPage() {
           </Aviso>
         )}
 
+        {modo === 'use-chrome' && (
+          <div className="space-y-3">
+            <Aviso>
+              El navegador de tu teléfono no puede instalar apps ni mandarte avisos. Abrí Pintó en <b>Chrome</b>{' '}
+              y se instala con un toque. Si no tenés Chrome, se abre Play Store para bajarlo (es gratis).
+            </Aviso>
+            <button onClick={() => openInChrome()}
+              className="w-full min-h-[56px] rounded-2xl bg-gradient-to-r from-brand-500 to-accent-500 text-white text-base font-bold shadow-lg flex items-center justify-center gap-2">
+              <Chrome size={20} aria-hidden /> Abrir en Chrome
+            </button>
+          </div>
+        )}
+
         {modo === 'manual' && (
           <ol className="space-y-3">
-            <Paso n={1} icono={<MoreVertical size={20} aria-hidden />}>Tocá el menú <b>⋮</b> del navegador (arriba a la derecha).</Paso>
-            <Paso n={2} icono={<Download size={20} aria-hidden />}>Elegí <b>Instalar app</b> o <b>Agregar a pantalla de inicio</b>.</Paso>
+            {isSamsungBrowser() ? (
+              <>
+                <Paso n={1} icono={<MoreVertical size={20} aria-hidden />}>Tocá el menú <b>≡</b> de abajo a la derecha.</Paso>
+                <Paso n={2} icono={<Download size={20} aria-hidden />}>Elegí <b>Agregar página a</b> → <b>Pantalla de inicio</b>.</Paso>
+              </>
+            ) : (
+              <>
+                <Paso n={1} icono={<MoreVertical size={20} aria-hidden />}>Tocá el menú <b>⋮</b> del navegador (arriba a la derecha).</Paso>
+                <Paso n={2} icono={<Download size={20} aria-hidden />}>Elegí <b>Instalar app</b> o <b>Agregar a pantalla de inicio</b>.</Paso>
+              </>
+            )}
+            <li className="text-xs text-muted px-1">
+              ¿No aparece la opción?{' '}
+              <button onClick={() => openInChrome()} className="font-semibold text-brand-500 underline min-h-[44px]">Abrila en Chrome</button>.
+            </li>
           </ol>
         )}
 

@@ -40,6 +40,20 @@ export const isAndroid = () => /Android/i.test(ua());
 /** Navegadores embebidos (WhatsApp, Instagram, Facebook): no instalan ni reciben push. */
 export const isInAppBrowser = () => /FBAN|FBAV|Instagram|WhatsApp|Line\/|; wv\)/i.test(ua());
 
+/**
+ * Navegadores de Android que NO instalan PWA ni reciben push: el de Xiaomi
+ * (viene por defecto en Redmi/POCO y es muy común acá), el de Huawei, Oppo
+ * (HeyTap), Vivo, UC, Opera Mini. Para esos, lo único que sirve es abrir la
+ * misma página en Chrome.
+ *
+ * Chrome, Samsung Internet, Edge, Brave y Firefox sí instalan: no entran acá.
+ */
+export const isLimitedAndroidBrowser = () =>
+  isAndroid() && /MiuiBrowser|XiaoMi|HuaweiBrowser|HeyTapBrowser|OppoBrowser|VivoBrowser|UCBrowser|Opera Mini|OPR\/|Quark|baidu/i.test(ua());
+
+export const isSamsungBrowser = () => /SamsungBrowser/i.test(ua());
+export const isFirefoxAndroid = () => isAndroid() && /Firefox/i.test(ua());
+
 export function isStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   return window.matchMedia?.('(display-mode: standalone)').matches
@@ -161,16 +175,18 @@ export async function promptInstall(): Promise<boolean> {
  *  'ios'        Safari de iPhone: guía Compartir → Agregar a inicio
  *  'ios-other'  Chrome/otro en iPhone: hay que abrir en Safari
  *  'in-app'     navegador de WhatsApp/Instagram: abrir en el navegador
- *  'manual'     Android sin prompt todavía (o Firefox): menú ⋮ → Instalar
+ *  'use-chrome' navegador de Xiaomi/Huawei/Oppo…: no instala, abrir en Chrome
+ *  'manual'     Android sin prompt todavía (o Firefox/Samsung): menú → Instalar
  *  'desktop'    computadora
  */
-export type InstallMode = 'installed' | 'prompt' | 'ios' | 'ios-other' | 'in-app' | 'manual' | 'desktop';
+export type InstallMode = 'installed' | 'prompt' | 'ios' | 'ios-other' | 'in-app' | 'use-chrome' | 'manual' | 'desktop';
 
 export function installMode(): InstallMode {
   if (typeof window === 'undefined') return 'desktop';
   if (isStandalone()) return 'installed';
   if (isInAppBrowser()) return 'in-app';
   if (isIOS()) return /CriOS|FxiOS|EdgiOS/.test(ua()) && (iosVersion() ?? 0) < 16.4 ? 'ios-other' : 'ios';
+  if (isLimitedAndroidBrowser()) return 'use-chrome';
   if (canPromptInstall()) return 'prompt';
   if (isAndroid()) return 'manual';
   return 'desktop';
@@ -190,13 +206,14 @@ export function openInChrome() {
 
 /**
  *  'unsupported'  navegador o iOS viejo
+ *  'use-chrome'   navegador de Android sin push (Xiaomi, Huawei…): abrir en Chrome
  *  'ios-install'  iPhone en Safari: primero agregar a inicio
  *  'no-config'    falta NEXT_PUBLIC_VAPID_PUBLIC_KEY en el build
  *  'denied'       el usuario bloqueó las notificaciones
  *  'enable'       se puede pedir permiso
  *  'enabled'      suscripto en este dispositivo
  */
-export type PushState = 'unsupported' | 'ios-install' | 'no-config' | 'denied' | 'enable' | 'enabled';
+export type PushState = 'unsupported' | 'use-chrome' | 'ios-install' | 'no-config' | 'denied' | 'enable' | 'enabled';
 
 async function readyRegistration(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator)) return null;
@@ -213,6 +230,7 @@ export async function pushState(): Promise<PushState> {
     const v = iosVersion();
     return v !== null && v < 16.4 ? 'unsupported' : 'ios-install';
   }
+  if (isLimitedAndroidBrowser() || (isAndroid() && !isStandalone() && !pushSupported())) return 'use-chrome';
   if (!pushSupported()) return 'unsupported';
   if (!VAPID) return 'no-config';
   if (Notification.permission === 'denied') return 'denied';
