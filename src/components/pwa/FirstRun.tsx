@@ -20,8 +20,12 @@ import { tap, exito, error as hapticError } from '@/lib/haptics';
  *
  * EN EL NAVEGADOR DEL CELULAR (lib/portada.ts): solo la portada. Descripción
  * y botón de instalar, sin la app detrás y sin "seguir en el navegador".
- * Terminada la instalación queda un "¡Listo!" y nada más: la persona vuelve
- * a donde tocó el link y abre Pintó desde el ícono.
+ * Terminada la instalación, en el mismo navegador, se ofrece activar los
+ * avisos (en Android el permiso y la suscripción que se dan en Chrome valen
+ * para la app instalada: es el mismo sitio). Después queda un "¡Listo!" y
+ * nada más: la persona vuelve a donde tocó el link y abre Pintó desde el
+ * ícono. En iPhone los avisos solo andan con la app abierta desde inicio:
+ * se piden ahí.
  *
  * EN LA APP INSTALADA (o en la compu), la primera vez:
  *   1. PRESENTACIÓN (3 pasos), una sola vez.
@@ -34,7 +38,7 @@ import { tap, exito, error as hapticError } from '@/lib/haptics';
 
 const PUSH_ASKED = 'pinto:push-asked';       // localStorage: "más tarde" lo pospone 3 días
 
-type Etapa = 'install' | 'installed-ok' | 'ya-instalada' | 'onboarding' | 'push' | null;
+type Etapa = 'install' | 'install-push' | 'installed-ok' | 'ya-instalada' | 'onboarding' | 'push' | null;
 
 const leer = (s: Storage | undefined, k: string) => { try { return s?.getItem(k) ?? null; } catch { return null; } };
 const escribir = (s: Storage | undefined, k: string, v: string) => { try { s?.setItem(k, v); } catch { /* storage bloqueado */ } };
@@ -79,7 +83,20 @@ export function FirstRun() {
   return createPortal(
     <div className="fixed inset-0 z-[80] bg-canvas overflow-y-auto"
       style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      {etapa === 'install' && <PantallaInstalar onInstalada={() => setEtapa('installed-ok')} />}
+      {etapa === 'install' && (
+        <PantallaInstalar onInstalada={() => {
+          // Sin esperar a pushState(): la pantalla cambia al instante y, si
+          // los avisos no se pueden pedir acá, se salta al "¡Listo!".
+          setEtapa('install-push');
+          void pushState().then((st) => { if (st !== 'enable') setEtapa('installed-ok'); });
+        }} />
+      )}
+      {etapa === 'install-push' && (
+        <PantallaAvisos instalando onListo={() => {
+          escribir(globalThis.localStorage, PUSH_ASKED, String(Date.now() + 3 * 86_400_000));
+          setEtapa('installed-ok');
+        }} />
+      )}
       {etapa === 'installed-ok' && <PantallaInstalada />}
       {etapa === 'ya-instalada' && <PantallaInstalada yaEstaba />}
       {etapa === 'push' && (
@@ -101,7 +118,7 @@ const BURBUJAS = ['☕', '🍕', '🎉', '🍻', '🛍️', '💃', '🍔', '�
 
 function Heroe() {
   return (
-    <div className="relative h-56 flex items-center justify-center overflow-hidden" aria-hidden>
+    <div className="relative h-44 shrink-0 flex items-center justify-center overflow-hidden" aria-hidden>
       {/* Fondo: lo que hay en la ciudad, flotando hacia arriba */}
       {BURBUJAS.map((e, i) => (
         <span key={i} className="absolute text-2xl animate-drift"
@@ -111,16 +128,17 @@ function Heroe() {
       ))}
       <div className="absolute w-44 h-44 rounded-full bg-gradient-to-br from-brand-500/25 to-accent-500/25 blur-2xl" />
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={`${BASE}/icons/icon-192.png`} alt="" width={112} height={112}
-        className="relative rounded-[28px] shadow-2xl animate-bounce-in" />
+      <img src={`${BASE}/icons/icon-192.png`} alt="" width={96} height={96}
+        className="relative rounded-[24px] shadow-2xl animate-bounce-in" />
     </div>
   );
 }
 
 const BENEFICIOS = [
   { Icon: MapPin, t: 'Promos y planes cerca tuyo', d: 'Lo que pasa hoy en tu ciudad, en un solo lugar.' },
-  { Icon: ShoppingBag, t: 'Pedís y pagás sin vueltas', d: 'Mirás la carta, pagás con Mercado Pago y retirás.' },
+  { Icon: ShoppingBag, t: 'La carta y las promos de cada lugar', d: 'Precios, fotos y descuentos antes de ir.' },
   { Icon: MessageCircle, t: 'Hablás con los negocios', d: 'Sin buscar el WhatsApp ni el Instagram de nadie.' },
+  { Icon: Bell, t: 'Te avisamos al toque', d: 'Promos nuevas, respuestas y planes, como un mensaje.' },
 ];
 
 function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
@@ -156,9 +174,9 @@ function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
         </p>
       </div>
 
-      <ul className="mt-6 space-y-3">
+      <ul className="mt-5 space-y-2.5">
         {BENEFICIOS.map(({ Icon, t, d }, i) => (
-          <li key={t} className="flex items-center gap-3 rounded-2xl bg-surface border border-line p-3.5 animate-slide-up"
+          <li key={t} className="flex items-center gap-3 rounded-2xl bg-surface border border-line px-3.5 py-3 animate-slide-up"
             style={{ animationDelay: `${0.3 + i * 0.12}s` }}>
             <span className="w-10 h-10 shrink-0 rounded-xl bg-brand-50 dark:bg-brand-500/15 text-brand-500 flex items-center justify-center">
               <Icon size={20} aria-hidden />
@@ -173,7 +191,9 @@ function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
 
       <div className="flex-1 min-h-6" />
 
-      <div className="space-y-3 animate-slide-up" style={{ animationDelay: '.7s' }}>
+      {/* Pegado abajo: en un teléfono chico el botón no puede quedar fuera de la pantalla. */}
+      <div className="sticky bottom-0 -mx-6 px-6 pt-4 pb-3 space-y-3 bg-gradient-to-t from-canvas via-canvas to-transparent animate-slide-up"
+        style={{ animationDelay: '.7s' }}>
         {modo === 'prompt' && (
           <BotonGrande onClick={instalar}><Download size={20} aria-hidden /> Instalar Pintó</BotonGrande>
         )}
@@ -214,6 +234,7 @@ function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
             <Linea Icon={Share}>Tocá <b>Compartir</b> en la barra de Safari. (Si no lo ves, está dentro de <b>⋯</b>.)</Linea>
             <Linea Icon={PlusSquare}>Elegí <b>Agregar a inicio</b> y tocá <b>Agregar</b>.</Linea>
             <Linea Icon={Sparkles}>Abrí Pintó desde el ícono nuevo.</Linea>
+            <Linea Icon={Bell}>Ahí te pedimos activar los avisos: en iPhone solo andan con la app abierta desde el ícono.</Linea>
           </div>
         )}
 
@@ -285,12 +306,12 @@ function PantallaInstalada({ yaEstaba = false }: { yaEstaba?: boolean }) {
 // ------------------------------------------------------------
 
 const EJEMPLOS = [
-  { e: '🔔', t: '¡Tu pedido está listo!', d: 'Pasá a retirarlo por Café Central · #K7Q' },
+  { e: '🎟️', t: 'Café Central confirmó tu reserva', d: 'Hoy 21:00 · mesa para 4' },
   { e: '🙋', t: 'Martina se sumó a tu plan', d: 'Ya son 4: desbloquearon el 35 % OFF' },
   { e: '🔥', t: 'Bar La Esquina', d: '2x1 en tragos hasta las 21. ¿Pinta?' },
 ];
 
-function PantallaAvisos({ onListo }: { onListo: () => void }) {
+function PantallaAvisos({ onListo, instalando = false }: { onListo: () => void; instalando?: boolean }) {
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activado, setActivado] = useState(false);
@@ -325,8 +346,13 @@ function PantallaAvisos({ onListo }: { onListo: () => void }) {
       </div>
 
       <div className="text-center mt-6 animate-slide-up">
+        {instalando && !activado && (
+          <p className="inline-flex items-center gap-1.5 rounded-full bg-green-50 dark:bg-green-500/15 text-green-700 dark:text-green-300 text-xs font-bold px-3 py-1 mb-3">
+            <Check size={14} strokeWidth={3} aria-hidden /> Pintó quedó instalada · último paso
+          </p>
+        )}
         <h1 className="text-[1.6rem] leading-tight font-display font-extrabold text-ink">
-          {activado ? '¡Listo! Te vamos a avisar' : 'No te pierdas nada'}
+          {activado ? '¡Listo! Te vamos a avisar' : instalando ? 'Activá los avisos' : 'No te pierdas nada'}
         </h1>
         <p className="mt-2 text-sm text-muted">
           Activá los avisos y enterate al toque cuando pasa algo que te importa. Solo lo tuyo, nada de spam.
@@ -364,7 +390,7 @@ function PantallaAvisos({ onListo }: { onListo: () => void }) {
         )}
         <button onClick={() => { void tap(); onListo(); }}
           className="w-full min-h-[44px] text-sm font-medium text-faint">
-          {activado ? 'Entrar' : error ? 'Seguir sin avisos' : 'Ahora no'}
+          {activado ? (instalando ? 'Seguir' : 'Entrar') : error ? 'Seguir sin avisos' : 'Ahora no'}
         </button>
       </div>
     </div>
