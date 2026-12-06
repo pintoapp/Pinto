@@ -3,8 +3,8 @@
 //
 // Nunca se confía en el cuerpo de la notificación: con el id que trae se
 // vuelve a consultar la API de MP con el token que corresponde, y lo que
-// diga MP es lo que vale. La firma x-signature se valida si está presente
-// (webhooks configurados en el panel de MP); si es inválida, se descarta.
+// diga MP es lo que vale. La firma x-signature se revisa si está presente,
+// pero una firma inválida solo queda en el log: la verdad es la API de MP.
 //
 // Tipos que se atienden:
 //   subscription_preapproval         alta/baja/pausa de una suscripción
@@ -24,9 +24,13 @@ Deno.serve(async (req) => {
   const dataId = String((body.data as { id?: string })?.id ?? url.searchParams.get('data.id') ?? url.searchParams.get('id') ?? '');
   if (!type || !dataId) return json({ ignored: true });
 
+  // La firma no decide nada: con el id se vuelve a consultar a MP con nuestro
+  // token y solo vale lo que conteste MP (un id ajeno o inventado no trae
+  // nada nuestro). Rechazar por firma dejaba afuera cobros reales: MP firma
+  // distinto algunas notificaciones de suscripciones y el 2026-12-06 la
+  // primera suscripción real llegó con "firma inválida". Queda en el log.
   if ((await validSignature(req, dataId)) === false) {
-    console.warn('[mp-webhook] firma inválida', type, dataId);
-    return json({ error: 'firma inválida' }, 401);
+    console.warn('[mp-webhook] firma inválida (se procesa igual, se verifica contra la API de MP)', type, dataId);
   }
 
   try {
