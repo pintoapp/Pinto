@@ -411,13 +411,19 @@ async function loadImage(source: Blob): Promise<{ el: CanvasImageSource; width: 
  * La carpeta tiene que ser el id del negocio: la policy de storage
  * (025) solo deja subir ahí a su dueño.
  */
-export async function uploadBusinessMedia(businessId: string, blob: Blob, prefix: string): Promise<string> {
+export async function uploadBusinessMedia(
+  businessId: string,
+  blob: Blob,
+  prefix: string,
+  // Los videos (031) se suben tal cual: su extensión y su tipo, no JPEG.
+  { ext = 'jpg', contentType = 'image/jpeg' }: { ext?: string; contentType?: string } = {},
+): Promise<string> {
   const rand = Math.random().toString(36).slice(2, 8);
-  const path = `${businessId}/${prefix}-${Date.now()}-${rand}.jpg`;
+  const path = `${businessId}/${prefix}-${Date.now()}-${rand}.${ext}`;
   const { error } = await supabase.storage
     .from('business-media')
-    .upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
-  if (error) throw new Error(error.message || 'No se pudo subir la foto');
+    .upload(path, blob, { contentType, cacheControl: '31536000', upsert: false });
+  if (error) throw new Error(error.message || (contentType.startsWith('video/') ? 'No se pudo subir el video' : 'No se pudo subir la foto'));
   return supabase.storage.from('business-media').getPublicUrl(path).data.publicUrl;
 }
 

@@ -5,6 +5,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, Clock, Eye, Heart, ImagePlus, Send, Trash2 } from 'lucide-react';
+import type { BusinessPost } from '@/types/database';
+import { CamaraCaptura } from '@/components/media/CamaraCaptura';
+import { VideoMiniatura } from '@/components/media/Video';
+import { duracionVideo, esVideo, formatoVideo, pesoLegible, validarVideo, type MediaKind } from '@/components/media/media';
 import { supabase } from '@/lib/supabase';
 import { sbList } from '@/lib/sb';
 import { useMyBusiness } from '@/lib/business';
@@ -31,19 +35,10 @@ import {
  */
 
 type Kind = 'post' | 'story';
+type Post = BusinessPost;
 
-interface Post {
-  id: string;
-  kind: Kind;
-  media_url: string;
-  caption: string | null;
-  product_id: string | null;
-  campaign_id: string | null;
-  likes_count: number;
-  views_count: number;
-  expires_at: string | null;
-  created_at: string;
-}
+/** Duración máxima de un video según dónde va (031). */
+const MAX_SEG: Record<Kind, number> = { post: 30, story: 15 };
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const MAX_CAPTION = 1000;
@@ -65,7 +60,31 @@ function PublicarInner() {
   const [formError, setFormError] = useState('');
   const [published, setPublished] = useState<Kind | null>(null);
   const [toDelete, setToDelete] = useState<Post | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [camara, setCamara] = useState(false);
+  // Un video se sube tal cual (sin recorte ni compresión): se guarda el
+  // archivo, su URL local para la vista previa y la duración, que decide si
+  // entra como historia (15 s) o solo como publicación (30 s).
+  const [video, setVideo] = useState<{ file: File; url: string; segundos: number } | null>(null);
+  const videoUrlRef = useRef<string | null>(null);
+  videoUrlRef.current = video?.url ?? null;
+  useEffect(() => () => { if (videoUrlRef.current) URL.revokeObjectURL(videoUrlRef.current); }, []);
+
+  const elegido = (file: File, tipo: MediaKind) => {
+    setFormError('');
+    setPublished(null);
+    if (video) URL.revokeObjectURL(video.url);
+    if (tipo === 'image') { setVideo(null); setOriginal(file); return; }
+    setOriginal(null);
+    const url = URL.createObjectURL(file);
+    setVideo({ file, url, segundos: NaN });
+    // La cámara ya validó el tope; acá solo se guarda la duración para
+    // avisar si después se cambia a "Historia".
+    duracionVideo(file)
+      .then((d) => setVideo((v) => (v && v.url === url ? { ...v, segundos: d } : v)))
+      .catch(() => undefined);
+  };
+  const videoLargo = !!video && Number.isFinite(video.segundos) && video.segundos > MAX_SEG[kind] + 0.5;
+  const hayMedio = !!processed || !!video;
 
   // ---- Compartido desde otra app (share target del service worker) ----
   //
@@ -154,17 +173,27 @@ function PublicarInner() {
 
   const publish = useMutation({
     mutationFn: async () => {
-      if (!processed) throw new Error('Elegí una foto');
+      if (!processed && !video) throw new Error('Elegí una foto o un video');
       const text = caption.trim();
       if (text.length > MAX_CAPTION) throw new Error(`El texto puede tener hasta ${MAX_CAPTION} letras`);
       const mod = moderateContent(text);
       if (!mod.ok) throw new Error(mod.reason);
 
-      const url = await uploadBusinessMedia(bid!, processed, kind === 'post' ? 'post' : 'historia');
+      const prefix = kind === 'post' ? 'post' : 'historia';
+      let url: string;
+      if (video) {
+        const err = await validarVideo(video.file, MAX_SEG[kind]);
+        if (err) throw new Error(kind === 'story' && /durar/.test(err) ? `Las historias en video pueden durar hasta ${MAX_SEG.story} segundos` : err);
+        const fmt = formatoVideo(video.file)!;
+        url = await uploadBusinessMedia(bid!, video.file, prefix, fmt);
+      } else {
+        url = await uploadBusinessMedia(bid!, processed!, prefix);
+      }
       const { error: e } = await supabase.from('business_posts').insert({
         business_id: bid!,
         kind,
         media_url: url,
+        media_type: video ? 'video' : 'image',
         caption: text || null,
         product_id: link.startsWith('p:') ? link.slice(2) : null,
         campaign_id: link.startsWith('c:') ? link.slice(2) : null,
@@ -176,6 +205,8 @@ function PublicarInner() {
       void exito();
       setPublished(kind);
       setOriginal(null);
+      if (video) URL.revokeObjectURL(video.url);
+      setVideo(null);
       setCaption('');
       setLink('');
       void queryClient.invalidateQueries({ queryKey: postsKey });
@@ -188,7 +219,7 @@ function PublicarInner() {
     mutationFn: async (p: Post) => {
       const { error: e } = await supabase.from('business_posts').delete().eq('id', p.id);
       if (e) throw e;
-      // La foto también: si no, el bucket se llena de imágenes huérfanas.
+      // El archivo también: si no, el bucket se llena de fotos y videos huérfanos.
       // Si falla no importa, la publicación ya no se ve.
       const marker = '/business-media/';
       const i = p.media_url.indexOf(marker);
@@ -251,48 +282,69 @@ function PublicarInner() {
             ))}
           </div>
 
-          {/* Foto */}
-          <button
-            type="button"
-            onClick={() => fileRef.current?.click()}
-            className={`relative mx-auto block w-full overflow-hidden rounded-3xl border border-dashed border-line-strong bg-subtle ${
-              kind === 'post' ? 'aspect-square' : 'aspect-[9/16] max-w-[min(100%,20rem)]'
-            }`}
-            aria-label={preview ? 'Cambiar foto' : 'Elegir foto'}
-          >
-            {preview ? (
-              <>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={preview} alt="Vista previa" className="absolute inset-0 w-full h-full object-cover" />
-                <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/60 text-white text-xs font-semibold px-3 py-2">
-                  <Camera size={14} /> Cambiar
+          {/* Foto o video */}
+          {video ? (
+            <div
+              className={`relative mx-auto w-full overflow-hidden rounded-3xl bg-black ${
+                kind === 'post' ? 'aspect-square' : 'aspect-[9/16] max-w-[min(100%,20rem)]'
+              }`}
+            >
+              <video
+                src={video.url}
+                controls
+                playsInline
+                loop
+                muted
+                aria-label="Vista previa del video"
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+              <button
+                type="button"
+                onClick={() => setCamara(true)}
+                disabled={publish.isPending}
+                className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/60 text-white text-xs font-semibold px-3 min-h-[36px] disabled:opacity-50"
+              >
+                <Camera size={14} /> Cambiar
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCamara(true)}
+              disabled={publish.isPending}
+              className={`relative mx-auto block w-full overflow-hidden rounded-3xl border border-dashed border-line-strong bg-subtle ${
+                kind === 'post' ? 'aspect-square' : 'aspect-[9/16] max-w-[min(100%,20rem)]'
+              }`}
+              aria-label={preview ? 'Cambiar foto o video' : 'Sacar o elegir una foto o un video'}
+            >
+              {preview ? (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={preview} alt="Vista previa" className="absolute inset-0 w-full h-full object-cover" />
+                  <span className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-full bg-black/60 text-white text-xs font-semibold px-3 py-2">
+                    <Camera size={14} /> Cambiar
+                  </span>
+                </>
+              ) : processing ? (
+                <span className="absolute inset-0 skeleton" />
+              ) : (
+                <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted px-6 text-center">
+                  <ImagePlus size={36} className="text-brand-500" />
+                  <span className="font-semibold text-ink">Sacá o elegí una foto o un video</span>
+                  <span className="text-xs">
+                    {kind === 'post'
+                      ? 'La foto se recorta cuadrada; el video, hasta 30 segundos. El plato del día, el local lleno, la promo.'
+                      : 'Foto vertical o video de hasta 15 segundos. Ideal para lo que pasa hoy: “¡Salieron las medialunas!”'}
+                  </span>
                 </span>
-              </>
-            ) : processing ? (
-              <span className="absolute inset-0 skeleton" />
-            ) : (
-              <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted px-6 text-center">
-                <ImagePlus size={36} className="text-brand-500" />
-                <span className="font-semibold text-ink">Elegí una foto</span>
-                <span className="text-xs">
-                  {kind === 'post'
-                    ? 'Se recorta cuadrada. El plato del día, el local lleno, la promo.'
-                    : 'Se recorta vertical. Ideal para lo que pasa hoy: “¡Salieron las medialunas!”'}
-                </span>
-              </span>
-            )}
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) { setFormError(''); setPublished(null); setOriginal(f); }
-            }}
-          />
+              )}
+            </button>
+          )}
+          {videoLargo && (
+            <Banner tone="error">
+              Las historias en video pueden durar hasta {MAX_SEG.story} segundos. Elegí uno más corto o subilo como publicación.
+            </Banner>
+          )}
 
           {/* Texto */}
           <label className="block">
@@ -369,19 +421,28 @@ function PublicarInner() {
           <div className="max-w-lg mx-auto pointer-events-auto">
             <button
               type="button"
-              onClick={() => { if (!processed) { fileRef.current?.click(); return; } publish.mutate(); }}
-              disabled={processing || publish.isPending}
+              onClick={() => { if (!hayMedio) { setCamara(true); return; } publish.mutate(); }}
+              disabled={processing || publish.isPending || videoLargo}
               className="w-full min-h-[52px] flex items-center justify-center gap-2 rounded-2xl bg-brand-500 text-white font-bold shadow-lg shadow-brand-500/30 active:scale-[0.98] transition disabled:opacity-60"
             >
               {publish.isPending
-                ? 'Publicando…'
-                : !processed
-                  ? <><ImagePlus size={18} /> Elegir foto</>
+                ? (video ? `Subiendo video (${pesoLegible(video.file.size)})…` : 'Publicando…')
+                : !hayMedio
+                  ? <><ImagePlus size={18} /> Sacar o elegir</>
                   : <><Send size={18} /> {kind === 'post' ? 'Publicar' : 'Subir historia'}</>}
             </button>
           </div>
         </div>
       </BusinessGate>
+
+      <CamaraCaptura
+        open={camara}
+        onClose={() => setCamara(false)}
+        onCapture={elegido}
+        allowVideo
+        maxVideoSeconds={MAX_SEG[kind]}
+        title={kind === 'post' ? 'Nueva publicación' : 'Nueva historia'}
+      />
 
       <ConfirmSheet
         open={!!toDelete}
@@ -403,13 +464,19 @@ function PostRow({ post: p, onDelete }: { post: Post; onDelete: () => void }) {
   const expired = p.kind === 'story' && !!p.expires_at && new Date(p.expires_at).getTime() < Date.now();
   return (
     <li className="flex items-center gap-3 p-2.5 rounded-2xl border border-line bg-surface shadow-sm">
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={p.media_url}
-        alt=""
-        loading="lazy"
-        className={`shrink-0 rounded-xl object-cover bg-subtle ${p.kind === 'story' ? 'w-11 h-16' : 'w-16 h-16'} ${expired ? 'opacity-50' : ''}`}
-      />
+      {esVideo(p.media_type, p.media_url) ? (
+        <span className={`relative shrink-0 rounded-xl overflow-hidden bg-subtle ${p.kind === 'story' ? 'w-11 h-16' : 'w-16 h-16'} ${expired ? 'opacity-50' : ''}`}>
+          <VideoMiniatura src={p.media_url} className="w-full h-full object-cover" iconSize={12} />
+        </span>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={p.media_url}
+          alt=""
+          loading="lazy"
+          className={`shrink-0 rounded-xl object-cover bg-subtle ${p.kind === 'story' ? 'w-11 h-16' : 'w-16 h-16'} ${expired ? 'opacity-50' : ''}`}
+        />
+      )}
       <div className="flex-1 min-w-0">
         <p className="text-[0.65rem] font-bold uppercase text-faint">
           {p.kind === 'story' ? (expired ? 'Historia vencida' : 'Historia') : 'Publicación'} · {haceCuanto(p.created_at)}

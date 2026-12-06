@@ -2,16 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, UtensilsCrossed, Tag, Send, Pause, Loader2 } from 'lucide-react';
+import { X, UtensilsCrossed, Tag, Send, Pause, Loader2, Volume2, VolumeX } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { tap } from '@/lib/haptics';
 import { VerifiedBadge } from './VerifiedBadge';
 import { LogoNegocio, haceCuanto } from './PostCard';
+import { esVideo } from '@/components/media/media';
+import type { MediaType } from '@/types/database';
 
 export type Story = {
   id: string;
   media_url: string;
+  /** 031. stories_bar() (025) todavía no lo devuelve: se decide por la extensión. */
+  media_type?: MediaType | null;
   caption: string | null;
   created_at: string;
   product_id: string | null;
@@ -32,6 +36,8 @@ export type StoryGroup = {
 };
 
 const DURACION_MS = 5000;
+/** Para la barra de un video cuya duración no se conoce (WebM de Chrome). */
+const VIDEO_MAX_MS = 15000;
 const UMBRAL_CIERRE = 110;   // px hacia abajo para cerrar
 const TOQUE_MS = 250;        // más que esto es "mantener", no "tocar"
 
@@ -53,6 +59,13 @@ function primeraNoVista(g: StoryGroup | undefined): number {
  * Gestos: tocar a la izquierda = anterior, a la derecha = siguiente,
  * mantener = pausa, deslizar hacia abajo = cerrar. Teclado: flechas, espacio
  * y Escape.
+ *
+ * Videos (031): la historia termina cuando termina el video, no a los 5 s;
+ * la barra sigue al currentTime. Suenan, con un botón de silencio. Hay UN
+ * solo <video> para todas las historias: iOS habilita el sonido por
+ * elemento después de un toque, y con un elemento nuevo por historia cada
+ * video siguiente volvía a quedar bloqueado. Si el navegador no deja
+ * reproducir con sonido, arranca mudo y el botón lo destraba.
  */
 export function StoryViewer({
   grupos,
@@ -73,6 +86,8 @@ export function StoryViewer({
   const [errorId, setErrorId] = useState<string | null>(null);
   const [pausa, setPausa] = useState(false);
   const [dy, setDy] = useState(0);
+  const [silencio, setSilencio] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   const barraRef = useRef<HTMLDivElement>(null);
   const transcurrido = useRef(0);
@@ -82,6 +97,7 @@ export function StoryViewer({
   const grupo = grupos[gi];
   const story = grupo?.stories[si];
   const cargada = !!story && (cargadaId === story.id || errorId === story.id);
+  const esVid = !!story && esVideo(story.media_type, story.media_url);
 
   const siguiente = useCallback(() => {
     if (!grupo) return;
@@ -97,6 +113,7 @@ export function StoryViewer({
       // Primera de todas: se reinicia en vez de no hacer nada.
       transcurrido.current = 0;
       if (barraRef.current) barraRef.current.style.transform = 'scaleX(0)';
+      if (videoRef.current) videoRef.current.currentTime = 0;
     }
   }, [si, gi, grupos]);
 
@@ -117,6 +134,8 @@ export function StoryViewer({
   // lenta se "consumía" entera mostrando la ruedita) y sin pausa ni arrastre.
   useEffect(() => {
     if (!story || !cargada || pausa || dy) return;
+    // Video que no cargó: avanza con el tiempo fijo, como una foto rota.
+    const video = esVid && errorId !== story.id ? videoRef.current : null;
     let raf = 0;
     let ultimo = performance.now();
     const paso = (t: number) => {
@@ -124,6 +143,14 @@ export function StoryViewer({
       // minutos y la historia terminaba sin que nadie la viera.
       transcurrido.current += Math.min(100, t - ultimo);
       ultimo = t;
+      if (video) {
+        // El video avanza solo con su evento `ended`; acá solo la barra.
+        const d = video.duration;
+        const p = Number.isFinite(d) && d > 0 ? video.currentTime / d : transcurrido.current / VIDEO_MAX_MS;
+        if (barraRef.current) barraRef.current.style.transform = `scaleX(${Math.min(1, p)})`;
+        raf = requestAnimationFrame(paso);
+        return;
+      }
       const p = Math.min(1, transcurrido.current / DURACION_MS);
       if (barraRef.current) barraRef.current.style.transform = `scaleX(${p})`;
       if (p >= 1) { siguienteRef.current(); return; }
@@ -131,7 +158,27 @@ export function StoryViewer({
     };
     raf = requestAnimationFrame(paso);
     return () => cancelAnimationFrame(raf);
-  }, [story, cargada, pausa, dy]);
+  }, [story, cargada, pausa, dy, esVid, errorId]);
+
+  // Reproducir / pausar el video con la misma pausa que las fotos (mantener
+  // apretado, arrastrar, pestaña oculta). Con sonido salvo que el navegador
+  // lo bloquee: entonces mudo, y el botón de sonido lo destraba.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !story) return;
+    if (!esVid) { v.pause(); return; }
+    // Sin esperar a `cargada`: iOS no baja datos de un video hasta que se le
+    // pide play(), así que esperar el loadeddata dejaba la ruedita para siempre.
+    if (pausa || dy) { v.pause(); return; }
+    v.muted = silencio;
+    v.play().catch((e: unknown) => {
+      if ((e as { name?: string })?.name === 'NotAllowedError' && !v.muted) {
+        v.muted = true;
+        setSilencio(true);
+        void v.play().catch(() => undefined);
+      }
+    });
+  }, [story, esVid, pausa, dy, silencio]);
 
   // Marcar como vista: una vez por historia, solo con sesión. El duplicado
   // (23505) es esperable si la viste desde otro dispositivo.
@@ -151,7 +198,8 @@ export function StoryViewer({
   useEffect(() => {
     if (!grupo) return;
     const prox = grupo.stories[si + 1] ?? grupos[gi + 1]?.stories[primeraNoVista(grupos[gi + 1])];
-    if (prox) { const img = new Image(); img.decoding = 'async'; img.src = prox.media_url; }
+    // Los videos no se precargan: serían MB bajados para algo que capaz no se mira.
+    if (prox && !esVideo(prox.media_type, prox.media_url)) { const img = new Image(); img.decoding = 'async'; img.src = prox.media_url; }
   }, [grupo, grupos, gi, si]);
 
   // Teclado, pausa al ocultar la pestaña y scroll del fondo bloqueado.
@@ -232,16 +280,31 @@ export function StoryViewer({
           onPointerCancel={onPointerCancel}
           onContextMenu={e => e.preventDefault()}
         >
-          <img
-            key={story.id}
-            src={story.media_url}
-            alt={story.caption ?? `Historia de ${grupo.name}`}
-            draggable={false}
-            decoding="async"
-            onLoad={() => setCargadaId(story.id)}
-            onError={() => setErrorId(story.id)}
-            className="max-h-full w-full object-contain"
+          <video
+            ref={videoRef}
+            src={esVid ? story.media_url : undefined}
+            playsInline
+            preload="auto"
+            aria-label={esVid ? (story.caption ?? `Historia de ${grupo.name}`) : undefined}
+            aria-hidden={!esVid}
+            onLoadedData={() => { if (esVid) setCargadaId(story.id); }}
+            onPlaying={() => { if (esVid) setCargadaId(story.id); }}
+            onError={() => { if (esVid) setErrorId(story.id); }}
+            onEnded={() => { if (esVid) siguienteRef.current(); }}
+            className={esVid ? 'max-h-full w-full object-contain' : 'hidden'}
           />
+          {!esVid && (
+            <img
+              key={story.id}
+              src={story.media_url}
+              alt={story.caption ?? `Historia de ${grupo.name}`}
+              draggable={false}
+              decoding="async"
+              onLoad={() => setCargadaId(story.id)}
+              onError={() => setErrorId(story.id)}
+              className="max-h-full w-full object-contain"
+            />
+          )}
           {!cargada && <Loader2 size={32} className="absolute animate-spin text-white/80" aria-label="Cargando" />}
           {errorId === story.id && (
             <p className="absolute text-white/80 text-sm">No se pudo cargar esta historia</p>
@@ -275,11 +338,27 @@ export function StoryViewer({
               <span className="text-white/70 text-xs shrink-0">{haceCuanto(story.created_at)}</span>
             </button>
             {pausa && !dy && <Pause size={16} className="text-white/80 ml-1" aria-label="En pausa" />}
+            {esVid && (
+              <button
+                onClick={() => {
+                  // El toque del usuario es lo que iOS pide para sacar el mudo.
+                  const nuevo = !silencio;
+                  setSilencio(nuevo);
+                  const v = videoRef.current;
+                  if (v) { v.muted = nuevo; if (!pausa) void v.play().catch(() => undefined); }
+                }}
+                aria-label={silencio ? 'Activar sonido' : 'Silenciar'}
+                aria-pressed={!silencio}
+                className="pointer-events-auto ml-auto min-w-[44px] min-h-[44px] flex items-center justify-center text-white"
+              >
+                {silencio ? <VolumeX size={22} /> : <Volume2 size={22} />}
+              </button>
+            )}
             <button
               onClick={onClose}
               aria-label="Cerrar historias"
               autoFocus
-              className="pointer-events-auto ml-auto min-w-[44px] min-h-[44px] flex items-center justify-center text-white"
+              className={`pointer-events-auto ${esVid ? '' : 'ml-auto'} min-w-[44px] min-h-[44px] flex items-center justify-center text-white`}
             >
               <X size={26} />
             </button>

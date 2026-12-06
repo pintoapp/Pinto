@@ -18,6 +18,7 @@ import type { BusinessPedidosCols } from '@/lib/negocioPedidos';
 import type { BusinessPlusCols } from '@/lib/negocioPlus';
 import type { Business } from '@/types/database';
 import { Banner, BusinessGate, PageHeader, errMsg, prepareImage, uploadBusinessMedia } from '@/components/business/kit';
+import { CamaraCaptura } from '@/components/media/CamaraCaptura';
 
 /**
  * Ajustes del negocio: respuesta automática, logo, el link para compartir y
@@ -187,7 +188,7 @@ function CuentaCard() {
 
 function LogoCard({ business }: { business: BusinessWithSettings }) {
   const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [camara, setCamara] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
 
@@ -222,7 +223,7 @@ function LogoCard({ business }: { business: BusinessWithSettings }) {
       <div className="flex items-center gap-4">
         <button
           type="button"
-          onClick={() => fileRef.current?.click()}
+          onClick={() => setCamara(true)}
           disabled={upload.isPending}
           aria-label="Cambiar logo"
           className="relative w-20 h-20 rounded-full bg-subtle border border-line overflow-hidden shrink-0 flex items-center justify-center"
@@ -240,7 +241,7 @@ function LogoCard({ business }: { business: BusinessWithSettings }) {
           <p className="text-xs text-muted">Es lo que se ve en tus historias, el chat y el mapa. Mejor cuadrado y con fondo liso.</p>
           <button
             type="button"
-            onClick={() => fileRef.current?.click()}
+            onClick={() => setCamara(true)}
             disabled={upload.isPending}
             className="min-h-[44px] text-sm font-semibold text-brand-600"
           >
@@ -248,12 +249,11 @@ function LogoCard({ business }: { business: BusinessWithSettings }) {
           </button>
         </div>
       </div>
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload.mutate(f); }}
+      <CamaraCaptura
+        open={camara}
+        onClose={() => setCamara(false)}
+        onCapture={(f) => upload.mutate(f)}
+        title="Logo del negocio"
       />
       {msg && <div className="mt-3"><Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner></div>}
     </section>

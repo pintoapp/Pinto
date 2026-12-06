@@ -2,17 +2,22 @@
 
 import { useState, useRef, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Upload, X, Eye } from 'lucide-react';
+import { ArrowLeft, Camera, X, Eye } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { CamaraCaptura } from '@/components/media/CamaraCaptura';
+import { VideoMiniatura } from '@/components/media/Video';
+import { esVideo, formatoVideo, pesoLegible, validarVideo, type MediaKind } from '@/components/media/media';
 
 /** Lado mayor de la foto subida. Alcanza para verla a pantalla completa. */
 const MAX_LADO = 1600;
 /** Fotos por tanda en la grilla. */
 const FOTOS_PAGE = 60;
+/** Duración máxima de un video de la juntada (031). */
+const MAX_VIDEO_SEG = 30;
 
 /**
  * Reduce la foto en el teléfono antes de subirla: lado mayor MAX_LADO, JPEG.
@@ -72,7 +77,9 @@ function FotosInner() {
   const router = useRouter();
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<false | string>(false);
+  const [camara, setCamara] = useState(false);
+  const [abierta, setAbierta] = useState<{ url: string; video: boolean } | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [deleting, setDeleting] = useState<string | null>(null);
   const [limite, setLimite] = useState(FOTOS_PAGE);
@@ -120,10 +127,57 @@ function FotosInner() {
     if (ids.length) void supabase.rpc('mark_photos_seen', { p_photo_ids: ids });
   }, [photos, user]);
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  // Visor: Escape cierra.
+  useEffect(() => {
+    if (!abierta) return;
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') setAbierta(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [abierta]);
+
+  /**
+   * Video: se sube tal cual, sin comprimir (el navegador no puede recodificar
+   * video sin una librería pesada). Sin respaldo en data URL: un video no
+   * entra en una columna de texto.
+   */
+  const subirVideo = async (file: File) => {
+    if (!user || !planId) return;
+    setUploading(`Subiendo video (${pesoLegible(file.size)})…`);
+    setUploadError('');
+    try {
+      const err = await validarVideo(file, MAX_VIDEO_SEG);
+      if (err) throw new Error(err);
+      const { contentType, ext } = formatoVideo(file)!;
+      const path = `${planId}/${user.id}_${Date.now()}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from('plan-photos')
+        .upload(path, file, { upsert: false, contentType });
+      if (upErr) throw new Error('No se pudo subir el video. Revisá tu conexión y probá de nuevo.');
+      const { data: { publicUrl } } = supabase.storage.from('plan-photos').getPublicUrl(path);
+      const { error: insertErr } = await supabase.from('plan_photos').insert({
+        plan_id: planId, user_id: user.id, photo_url: publicUrl, media_type: 'video',
+      });
+      if (insertErr) {
+        void supabase.storage.from('plan-photos').remove([path]);
+        throw insertErr;
+      }
+      queryClient.invalidateQueries({ queryKey: ['plan_photos', planId] });
+    } catch (err: any) {
+      console.error(err);
+      setUploadError(err?.message || 'Error al subir el video');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleCapture = (file: File, kind: MediaKind) => {
+    if (kind === 'video') void subirVideo(file);
+    else void handleUpload(file);
+  };
+
+  const handleUpload = async (file: File) => {
     if (!file || !user || !planId) return;
-    setUploading(true);
+    setUploading('Subiendo…');
     setUploadError('');
     try {
       let photoUrl = '';
@@ -158,7 +212,7 @@ function FotosInner() {
       }
 
       const { error: insertErr } = await supabase.from('plan_photos').insert({
-        plan_id: planId, user_id: user.id, photo_url: photoUrl,
+        plan_id: planId, user_id: user.id, photo_url: photoUrl, media_type: 'image',
       });
       if (insertErr) throw insertErr;
 
@@ -168,13 +222,11 @@ function FotosInner() {
       setUploadError(err?.message || 'Error al subir la foto');
     } finally {
       setUploading(false);
-      // Reset input
-      e.target.value = '';
     }
   };
 
-  const borrarFoto = async (p: { id: string; photo_url?: string | null }) => {
-    if (!confirm('¿Borrar esta foto?')) return;
+  const borrarFoto = async (p: { id: string; photo_url?: string | null; media_type?: string | null }) => {
+    if (!confirm(esVideo(p.media_type, p.photo_url) ? '¿Borrar este video?' : '¿Borrar esta foto?')) return;
     setDeleting(p.id);
     setUploadError('');
     try {
@@ -210,13 +262,21 @@ function FotosInner() {
           <h1 className="text-lg font-display font-bold">📸 Fotos de la juntada</h1>
           <p className="text-xs text-muted">{photos?.length ?? 0}{hayMas ? '+' : ''} fotos</p>
         </div>
-        <label className={`flex items-center gap-1.5 px-3 min-h-[44px] bg-brand-500 text-white rounded-xl text-sm font-medium cursor-pointer ${uploading ? 'opacity-50' : ''}`}>
-          <Upload size={14} /> {uploading ? 'Subiendo...' : 'Subir'}
-          <input type="file" accept="image/*" onChange={handleUpload} className="hidden" disabled={uploading} />
-        </label>
+        <button
+          type="button"
+          onClick={() => setCamara(true)}
+          disabled={!!uploading}
+          aria-label="Sacar o elegir una foto o un video"
+          className="flex items-center gap-1.5 px-3 min-h-[44px] bg-brand-500 text-white rounded-xl text-sm font-medium disabled:opacity-50"
+        >
+          <Camera size={14} /> {uploading ? 'Subiendo…' : 'Subir'}
+        </button>
       </header>
 
       <div className="px-4">
+        {uploading && (
+          <p role="status" className="text-sm text-muted mb-3">{uploading}</p>
+        )}
         {uploadError && (
           <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-2 rounded-xl mb-3">
             ❌ {uploadError}
@@ -235,14 +295,23 @@ function FotosInner() {
           <div className="text-center py-16 text-faint">
             <p className="text-4xl mb-3">📷</p>
             <p className="font-medium">No hay fotos todavía</p>
-            <p className="text-sm mt-1">¡Sé el primero en subir una!</p>
+            <p className="text-sm mt-1">¡Sé el primero en subir una foto o un video!</p>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-2">
             {photos?.map((p: any) => (
-              <div key={p.id} className="relative rounded-xl overflow-hidden aspect-square group">
-                <img src={p.photo_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
-                <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent p-2 flex items-end justify-between gap-1">
+              <div key={p.id} className="relative rounded-xl overflow-hidden aspect-square group bg-subtle">
+                <button
+                  type="button"
+                  onClick={() => setAbierta({ url: p.photo_url, video: esVideo(p.media_type, p.photo_url) })}
+                  aria-label={esVideo(p.media_type, p.photo_url) ? 'Ver video' : 'Ver foto'}
+                  className="absolute inset-0 w-full h-full"
+                >
+                  {esVideo(p.media_type, p.photo_url)
+                    ? <VideoMiniatura src={p.photo_url} className="w-full h-full object-cover" />
+                    : <img src={p.photo_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
+                </button>
+                <div className="pointer-events-none absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent p-2 flex items-end justify-between gap-1">
                   <p className="text-white text-[0.6rem] font-medium truncate">{p.user?.full_name}</p>
                   {/* Solo a quien la subió le interesa cuánta gente la vio */}
                   {p.user_id === user?.id && (viewCounts?.[p.id] ?? 0) > 0 && (
@@ -258,7 +327,7 @@ function FotosInner() {
                   <button
                     onClick={() => void borrarFoto(p)}
                     disabled={deleting === p.id}
-                    aria-label="Borrar foto"
+                    aria-label={esVideo(p.media_type, p.photo_url) ? 'Borrar video' : 'Borrar foto'}
                     className="absolute top-0 right-0 w-11 h-11 flex items-center justify-center transition disabled:opacity-50 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100"
                   >
                     <span className="w-7 h-7 bg-black/60 text-white rounded-full flex items-center justify-center">
@@ -280,6 +349,50 @@ function FotosInner() {
           </button>
         )}
       </div>
+
+      <CamaraCaptura
+        open={camara}
+        onClose={() => setCamara(false)}
+        onCapture={handleCapture}
+        allowVideo
+        maxVideoSeconds={MAX_VIDEO_SEG}
+        title="Momento de la juntada"
+      />
+
+      {abierta && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={abierta.video ? 'Video' : 'Foto'}
+          className="fixed inset-0 z-[80] bg-black flex items-center justify-center"
+          onClick={() => setAbierta(null)}
+        >
+          {abierta.video ? (
+            <video
+              src={abierta.url}
+              controls
+              autoPlay
+              playsInline
+              loop
+              onClick={e => e.stopPropagation()}
+              className="max-w-full max-h-full"
+            />
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={abierta.url} alt="" className="max-w-full max-h-full object-contain" />
+          )}
+          <button
+            type="button"
+            onClick={() => setAbierta(null)}
+            autoFocus
+            aria-label="Cerrar"
+            className="absolute right-2 w-11 h-11 flex items-center justify-center text-white"
+            style={{ top: 'calc(0.5rem + var(--sat, 0px))' }}
+          >
+            <X size={26} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

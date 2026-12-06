@@ -11,6 +11,7 @@ import { moderateContent } from '@/lib/moderation';
 import { sb } from '@/lib/sb';
 import { EmojiPicker } from '@/components/shared/EmojiPicker';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { CamaraCaptura } from '@/components/media/CamaraCaptura';
 import { QueryState } from '@/components/shared/QueryState';
 import { golpe, error as hapticError } from '@/lib/haptics';
 
@@ -225,7 +226,7 @@ function MensajesUsuarioInner() {
   };
 
   // ── Fotos ──
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [camara, setCamara] = useState(false);
   const [fotoAbierta, setFotoAbierta] = useState<string | null>(null);
 
   const sendFoto = useMutation({
@@ -262,10 +263,7 @@ function MensajesUsuarioInner() {
     onError: (err: any) => { void hapticError(); setError(err?.message ?? 'No se pudo enviar la foto'); },
   });
 
-  const elegirFoto = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    // Se limpia para que elegir la misma foto dos veces vuelva a disparar onChange.
-    e.target.value = '';
+  const elegirFoto = (f: File) => {
     if (f && !sendFoto.isPending) sendFoto.mutate(f);
   };
 
@@ -366,9 +364,14 @@ function MensajesUsuarioInner() {
           {sendFoto.isPending && <p role="status" className="text-xs text-muted mb-2">Enviando foto…</p>}
           <div className="flex items-center gap-1">
             <EmojiPicker onPick={e => setMessage(m => m + e)} />
-            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={elegirFoto} />
+            <CamaraCaptura
+              open={camara}
+              onClose={() => setCamara(false)}
+              onCapture={elegirFoto}
+              title={`Foto para ${nombreNegocio}`}
+            />
             <button
-              onClick={() => fileRef.current?.click()}
+              onClick={() => setCamara(true)}
               disabled={sendFoto.isPending}
               aria-label="Mandar una foto"
               className="min-w-[44px] min-h-[44px] flex items-center justify-center text-muted rounded-xl disabled:opacity-40 active:scale-95 transition"

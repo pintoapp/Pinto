@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Camera, ImageOff, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -11,6 +11,7 @@ import { formatMoney, parseMoney } from '@/lib/money';
 import { moderateAll } from '@/lib/moderation';
 import { aviso, error as hapticError, exito, tap } from '@/lib/haptics';
 import { SkeletonLista } from '@/components/shared/Skeleton';
+import { CamaraCaptura } from '@/components/media/CamaraCaptura';
 import {
   ABOVE_NAV, Banner, BottomSheet, BusinessGate, ConfirmSheet, PageHeader,
   errMsg, prepareImage, uploadBusinessMedia,
@@ -391,7 +392,7 @@ function ProductSheet({
   const [preview, setPreview] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [formError, setFormError] = useState('');
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [camara, setCamara] = useState(false);
 
   const parsed = parseMoney(price);
   const suggestions = Array.from(new Set([...categories, ...SUGERENCIAS_BASE]))
@@ -479,7 +480,7 @@ function ProductSheet({
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => fileRef.current?.click()}
+            onClick={() => setCamara(true)}
             className="w-24 h-24 rounded-2xl bg-subtle border border-dashed border-line-strong flex items-center justify-center overflow-hidden shrink-0"
             aria-label={shownImage ? 'Cambiar foto' : 'Agregar foto'}
           >
@@ -497,7 +498,12 @@ function ProductSheet({
               </button>
             )}
           </div>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} />
+          <CamaraCaptura
+            open={camara}
+            onClose={() => setCamara(false)}
+            onCapture={(file) => { void pick(file); }}
+            title="Foto del producto"
+          />
         </div>
 
         <Field label="Nombre">

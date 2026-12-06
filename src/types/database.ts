@@ -330,14 +330,35 @@ export interface PlanReview {
   reviewed_user?: Profile;
 }
 
+/** Tipo de archivo de una publicación o un momento de plan (031). */
+export type MediaType = 'image' | 'video';
+
 export interface PlanPhoto {
   id: string;
   plan_id: string;
   user_id: string;
   photo_url: string;
   caption: string | null;
+  /** 031: los momentos de un plan pueden ser videos (hasta 30 s). */
+  media_type: MediaType;
   created_at: string;
   user?: Profile;
+}
+
+/** Publicación o historia de un negocio (025 + media_type de 031). */
+export interface BusinessPost {
+  id: string;
+  business_id: string;
+  kind: 'post' | 'story';
+  media_url: string;
+  media_type: MediaType;
+  caption: string | null;
+  product_id: string | null;
+  campaign_id: string | null;
+  likes_count: number;
+  views_count: number;
+  expires_at: string | null;
+  created_at: string;
 }
 
 export type FeedAction = 'created_plan' | 'joined_plan' | 'completed_plan' | 'reviewed' | 'uploaded_photo';

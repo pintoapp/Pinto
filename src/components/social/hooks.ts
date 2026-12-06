@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { rutaLogin } from '@/lib/volver';
 import { tap, error as hapticError } from '@/lib/haptics';
+import type { MediaType } from '@/types/database';
 
 /** Una publicación tal como la devuelve posts_feed() (025). */
 export type FeedPost = {
@@ -16,6 +17,11 @@ export type FeedPost = {
   logo_url: string | null;
   is_verified: boolean;
   media_url: string;
+  /**
+   * 031. posts_feed() (025) todavía no lo devuelve: puede faltar, y entonces
+   * esVideo() decide por la extensión del archivo.
+   */
+  media_type?: MediaType | null;
   caption: string | null;
   product_id: string | null;
   product_name: string | null;

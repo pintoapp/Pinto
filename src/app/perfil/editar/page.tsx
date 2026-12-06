@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { moderateAll } from '@/lib/moderation';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { CamaraCaptura } from '@/components/media/CamaraCaptura';
 
 export default function EditarPerfilPage() {
   const { user, profile, refreshProfile, loading: authLoading } = useAuth();
@@ -17,6 +18,7 @@ export default function EditarPerfilPage() {
   const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [camara, setCamara] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
@@ -90,8 +92,7 @@ export default function EditarPerfilPage() {
   };
 
   // Photo upload
-  const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handlePhotoChange = async (file: File) => {
     if (!file || !user) return;
 
     // Preview
@@ -219,7 +220,13 @@ export default function EditarPerfilPage() {
 
         {/* Avatar Upload */}
         <div className="flex flex-col items-center pb-2">
-          <label className="relative cursor-pointer group" aria-label="Cambiar foto de perfil">
+          <button
+            type="button"
+            onClick={() => setCamara(true)}
+            disabled={uploadingPhoto}
+            className="relative cursor-pointer group"
+            aria-label="Cambiar foto de perfil"
+          >
             <div className="w-24 h-24 rounded-2xl bg-brand-100 flex items-center justify-center text-3xl font-bold text-brand-600 overflow-hidden shadow-lg">
               {avatarPreview ? (
                 <img src={avatarPreview} alt="avatar" className="w-full h-full object-cover" />
@@ -230,8 +237,14 @@ export default function EditarPerfilPage() {
             <div className="absolute inset-0 rounded-2xl bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
               {uploadingPhoto ? <Loader2 size={24} className="text-white animate-spin" /> : <Camera size={24} className="text-white" />}
             </div>
-            <input type="file" accept="image/*" onChange={handlePhotoChange} disabled={uploadingPhoto} className="sr-only" />
-          </label>
+          </button>
+          <CamaraCaptura
+            open={camara}
+            onClose={() => setCamara(false)}
+            onCapture={(file) => { void handlePhotoChange(file); }}
+            facing="user"
+            title="Foto de perfil"
+          />
           <p className="text-xs text-faint mt-2" aria-live="polite">{uploadingPhoto ? '📸 Subiendo...' : 'Tocá para cambiar foto'}</p>
         </div>
 

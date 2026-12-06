@@ -27,6 +27,8 @@ import { PedidoSheet } from '@/components/pedidos/PedidoSheet';
 import { Stepper } from '@/components/pedidos/piezas';
 import { BeneficioPlus } from '@/components/plus/BeneficioPlus';
 import { TarjetaPlusSheet } from '@/components/plus/TarjetaPlus';
+import { VideoMiniatura } from '@/components/media/Video';
+import { esVideo } from '@/components/media/media';
 
 /**
  * Página pública de un negocio: /local?id=<uuid> (o ?slug=<slug>).
@@ -131,7 +133,7 @@ function LocalInner() {
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }): Promise<FeedPost[]> => {
       let q = supabase.from('business_posts')
-        .select('id, media_url, caption, product_id, campaign_id, likes_count, created_at, product:products(name, price, is_available), campaign:campaigns(title, status)')
+        .select('id, media_url, media_type, caption, product_id, campaign_id, likes_count, created_at, product:products(name, price, is_available), campaign:campaigns(title, status)')
         .eq('business_id', bid!).eq('kind', 'post')
         .order('created_at', { ascending: false })
         .limit(POSTS_POR_PAGINA);
@@ -151,6 +153,7 @@ function LocalInner() {
         logo_url: business?.logo_url ?? null,
         is_verified: !!business?.is_verified,
         media_url: r.media_url,
+        media_type: r.media_type ?? null,
         caption: r.caption,
         // Igual que posts_feed(): un producto que ya no está en la carta o
         // una promo vencida no ofrecen botón (llevarían a algo que no existe).
@@ -328,7 +331,7 @@ function LocalInner() {
 
       {/* ── Encabezado ── */}
       <div className="px-4">
-        <div className="-mt-10 flex items-end gap-3">
+        <div className="relative z-10 -mt-10 flex items-end gap-3">
           <span className="rounded-full ring-4 ring-canvas bg-canvas">
             <LogoNegocio url={business.logo_url} nombre={business.name} size={84} />
           </span>
@@ -506,7 +509,9 @@ function LocalInner() {
                     aria-label={p.caption ? `Publicación: ${p.caption.slice(0, 60)}` : 'Ver publicación'}
                     className="relative aspect-square bg-subtle overflow-hidden active:opacity-80"
                   >
-                    <img src={p.media_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                    {esVideo(p.media_type, p.media_url)
+                      ? <VideoMiniatura src={p.media_url} className="w-full h-full object-cover" />
+                      : <img src={p.media_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
                     {p.product_id && (
                       <span className="absolute top-1.5 right-1.5 rounded-full bg-black/45 p-1 text-white" aria-hidden>
                         <UtensilsCrossed size={12} />
@@ -782,7 +787,7 @@ function SkeletonLocal() {
       <span className="sr-only">Cargando negocio…</span>
       <div className="skeleton h-36 rounded-none" />
       <div className="px-4">
-        <div className="-mt-10 flex items-end gap-3">
+        <div className="relative z-10 -mt-10 flex items-end gap-3">
           <div className="skeleton w-[84px] h-[84px] rounded-full ring-4 ring-canvas" />
           <div className="flex-1 grid grid-cols-3 gap-3 pb-1">
             {[0, 1, 2].map(i => <div key={i} className="skeleton h-8" />)}

@@ -9,6 +9,8 @@ import { formatMoney } from '@/lib/money';
 import { tap } from '@/lib/haptics';
 import { VerifiedBadge } from './VerifiedBadge';
 import { useFollow, useLike, type FeedPost } from './hooks';
+import { VideoAuto } from '@/components/media/Video';
+import { esVideo } from '@/components/media/media';
 
 /** "hace 3 horas". Sin fecha válida no se muestra nada antes que "NaN". */
 export function haceCuanto(iso: string): string {
@@ -118,14 +120,22 @@ export function PostCard({
         className={`relative bg-subtle select-none ${variant === 'sheet' ? 'rounded-2xl overflow-hidden' : ''}`}
         onClick={onImagen}
       >
-        <img
-          src={post.media_url}
-          alt={caption ? caption.slice(0, 120) : `Publicación de ${post.business_name}`}
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          className="w-full aspect-[4/5] object-cover"
-        />
+        {esVideo(post.media_type, post.media_url) ? (
+          <VideoAuto
+            src={post.media_url}
+            label={caption ? caption.slice(0, 120) : `Video de ${post.business_name}`}
+            className="block w-full aspect-[4/5] object-cover"
+          />
+        ) : (
+          <img
+            src={post.media_url}
+            alt={caption ? caption.slice(0, 120) : `Publicación de ${post.business_name}`}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            className="w-full aspect-[4/5] object-cover"
+          />
+        )}
         {corazon > 0 && (
           <span key={corazon} className="absolute inset-0 flex items-center justify-center pointer-events-none" aria-hidden>
             <Heart size={96} className="fill-white text-white drop-shadow-xl animate-pop" />
