@@ -112,6 +112,7 @@ supabase/
 
 - [docs/PWA.md](docs/PWA.md): instalación, push, publicar versiones, rotar claves.
 - [docs/PAGOS.md](docs/PAGOS.md): el modelo de ingresos y cómo configurar Mercado Pago.
+- [docs/MAILS.md](docs/MAILS.md): los mails de la cuenta por Brevo (SMTP) y sus textos en español.
 - [docs/ADMINISTRACION.md](docs/ADMINISTRACION.md): qué se maneja solo y qué requiere intervención.
 - [docs/MONETIZACION.md](docs/MONETIZACION.md): promos condicionadas y planes.
 - [docs/AUDITORIA_2026-12.md](docs/AUDITORIA_2026-12.md): la última auditoría.

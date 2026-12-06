@@ -5,9 +5,16 @@ import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { Eye, EyeOff, CheckCircle2 } from 'lucide-react';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { isMobile, isStandalone } from '@/lib/pwa';
 
 export default function UpdatePasswordPage() {
   const router = useRouter();
+  // El link del mail casi siempre se abre en el navegador del celular, no en
+  // la app instalada, y desde una página web no se puede abrir la app. Ahí
+  // "Volver a Pintó" llevaba a la portada de instalación: se le dice que
+  // abra Pintó desde el ícono.
+  const [enNavegadorDelCelu, setEnNavegadorDelCelu] = useState(false);
+  useEffect(() => { setEnNavegadorDelCelu(isMobile() && !isStandalone()); }, []);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -115,7 +122,7 @@ export default function UpdatePasswordPage() {
   // encerrado. Siempre hay un "Volver a Pintó".
   const overlay = 'flex flex-col justify-center px-6 bg-surface fixed inset-0 z-[100] overflow-y-auto';
   const overlayStyle = { paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' };
-  const volver = (
+  const volver = enNavegadorDelCelu ? null : (
     <button
       type="button"
       onClick={() => router.replace('/')}
@@ -141,14 +148,25 @@ export default function UpdatePasswordPage() {
             <CheckCircle2 className="text-green-500" size={28} />
           </div>
           <h1 className="text-2xl font-bold text-ink mb-2">¡Clave actualizada!</h1>
-          <p className="text-muted mb-6">Tu contraseña fue cambiada con éxito.</p>
-          <button
-            type="button"
-            onClick={() => router.replace('/')}
-            className="w-full min-h-[44px] py-3 bg-brand-500 text-white font-semibold rounded-xl"
-          >
-            Volver a Pintó
-          </button>
+          {enNavegadorDelCelu ? (
+            <>
+              <p className="text-muted">
+                Abrí Pintó desde el ícono de tu pantalla de inicio. Si te lo pide, entrá con tu mail y la contraseña nueva.
+              </p>
+              <p className="mt-8 text-sm font-medium text-ink-soft">Ya podés cerrar esta página.</p>
+            </>
+          ) : (
+            <>
+              <p className="text-muted mb-6">Tu contraseña fue cambiada con éxito.</p>
+              <button
+                type="button"
+                onClick={() => router.replace('/')}
+                className="w-full min-h-[44px] py-3 bg-brand-500 text-white font-semibold rounded-xl"
+              >
+                Volver a Pintó
+              </button>
+            </>
+          )}
         </div>
       </div>
     );

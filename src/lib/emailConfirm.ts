@@ -38,7 +38,13 @@ export function authErrorEs(msg: string): string {
   if (isEmailNotConfirmed(msg)) return 'Todavía no confirmaste tu mail. Abrí el link que te mandamos (mirá también en spam).';
   if (/invalid login credentials/i.test(msg)) return 'El mail o la contraseña no son correctos.';
   if (/user already registered|already been registered/i.test(msg)) return 'Ya hay una cuenta con ese mail. Iniciá sesión o recuperá la contraseña.';
-  if (/rate limit|security purposes|only request this after/i.test(msg)) return 'Esperá un minuto antes de pedir otro mail.';
+  // Dos límites distintos de Supabase: la espera por dirección ("after 42
+  // seconds") y el tope de mails por hora de todo el proyecto ("email rate
+  // limit exceeded"). El segundo no se arregla esperando un minuto.
+  const espera = /after (\d+) seconds?/i.exec(msg);
+  if (espera) return `Esperá ${espera[1]} segundos antes de pedir otro mail.`;
+  if (/email rate limit/i.test(msg)) return 'Ahora no podemos mandar el mail de confirmación. Probá de nuevo en un rato.';
+  if (/rate limit|security purposes/i.test(msg)) return 'Hiciste muchos intentos seguidos. Probá de nuevo en unos minutos.';
   if (/invalid.*email|unable to validate email|email address .* is invalid/i.test(msg)) return 'Ese mail no es válido. Revisá que esté bien escrito.';
   if (/password should be at least/i.test(msg)) return 'La contraseña debe tener al menos 6 caracteres.';
   if (/failed to fetch|network/i.test(msg)) return 'Sin conexión. Probá de nuevo en un momento.';
