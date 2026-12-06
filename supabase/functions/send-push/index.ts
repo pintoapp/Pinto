@@ -22,9 +22,8 @@ const BATCH_SIZE = 200;
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
 
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const bearer = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
-  if (!timingSafeEqual(bearer, serviceKey)) {
+  if (!clavesDeServicio().some((k) => timingSafeEqual(bearer, k))) {
     return Response.json({ error: 'No autorizado' }, { status: 401 });
   }
 
@@ -37,7 +36,8 @@ Deno.serve(async (req) => {
     return Response.json({ error: 'Faltan VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY (npm run vapid)' }, { status: 500 });
   }
 
-  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey, { auth: { persistSession: false } });
+  // Para leer la cola y las suscripciones: la service_role que inyecta Supabase.
+  const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
 
   const { data: pending, error: claimErr } = await supabase.rpc('claim_notifications', { p_limit: BATCH_SIZE });
   if (claimErr) return Response.json({ error: claimErr.message }, { status: 500 });
@@ -109,6 +109,26 @@ Deno.serve(async (req) => {
 function tagFor(type: string, data: Record<string, unknown>): string {
   const id = data?.planId ?? data?.businessId ?? data?.orderId ?? data?.reservationId ?? '';
   return `${type}:${id}`.slice(0, 64);
+}
+
+/**
+ * Claves con las que la base puede llamar a esta función: la service_role
+ * de siempre (JWT) y las secret keys nuevas de Supabase (sb_secret_…), que
+ * llegan en SUPABASE_SECRET_KEYS. Antes solo valía la primera, y al rotar a
+ * una sb_secret la base quedaba sin poder mandar avisos.
+ */
+function clavesDeServicio(): string[] {
+  const claves = [Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''];
+  const raw = Deno.env.get('SUPABASE_SECRET_KEYS') ?? '';
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (Array.isArray(v)) claves.push(...v.map(String));
+    else if (v && typeof v === 'object') claves.push(...Object.values(v as Record<string, unknown>).map(String));
+    else if (typeof v === 'string') claves.push(v);
+  } catch {
+    claves.push(...raw.split(',').map((x) => x.trim()));
+  }
+  return claves.filter((k) => k.length > 20);
 }
 
 function timingSafeEqual(a: string, b: string): boolean {

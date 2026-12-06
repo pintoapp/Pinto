@@ -48,6 +48,43 @@ function iconoDe(a: Aviso): string {
   return '🔔';
 }
 
+/** Avisos de chat: uno por conversación, como WhatsApp. */
+const TIPOS_DE_CHAT = new Set(['business_message', 'business_reply', 'plan_chat']);
+
+interface Grupo {
+  /** El más nuevo: es el que se muestra. */
+  aviso: Aviso;
+  ids: string[];
+  sinLeer: number;
+  total: number;
+}
+
+/**
+ * Junta los mensajes de una misma conversación (mismo tipo y misma ruta) en
+ * una sola fila con el último mensaje y cuántos hay. El resto de los avisos
+ * queda como estaba. La lista viene ordenada del más nuevo al más viejo, así
+ * que el primero que aparece de cada conversación es el que se muestra.
+ */
+function agrupar(avisos: Aviso[]): Grupo[] {
+  const grupos: Grupo[] = [];
+  const porConversacion = new Map<string, Grupo>();
+  for (const a of avisos) {
+    const tipo = typeof a.data?.type === 'string' ? a.data.type : '';
+    const clave = TIPOS_DE_CHAT.has(tipo) && a.route ? `${tipo}|${a.route}` : null;
+    const existente = clave ? porConversacion.get(clave) : undefined;
+    if (existente) {
+      existente.ids.push(a.id);
+      existente.total += 1;
+      if (!a.read_at) existente.sinLeer += 1;
+      continue;
+    }
+    const g: Grupo = { aviso: a, ids: [a.id], sinLeer: a.read_at ? 0 : 1, total: 1 };
+    grupos.push(g);
+    if (clave) porConversacion.set(clave, g);
+  }
+  return grupos;
+}
+
 export default function AvisosPage() {
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
@@ -56,6 +93,7 @@ export default function AvisosPage() {
 
   const avisos = data?.pages.flat() ?? [];
   const sinLeer = avisos.filter(a => !a.read_at);
+  const grupos = agrupar(avisos);
 
   /**
    * Entrar a la bandeja ya cuenta como haberlos visto: es lo que hace
@@ -69,9 +107,9 @@ export default function AvisosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading]);
 
-  const abrir = (a: Aviso) => {
+  const abrir = ({ aviso: a, ids, sinLeer: pendientes }: Grupo) => {
     void tap();
-    if (!a.read_at) markRead.mutate([a.id]);
+    if (pendientes > 0) markRead.mutate(ids);
     // La ruta viene de la base. La escriben triggers nuestros, pero pasarla
     // a router.push() sin mirar sería una redirección abierta adentro del
     // WebView: se valida contra la misma lista blanca que usa el push.
@@ -124,12 +162,12 @@ export default function AvisosPage() {
           emptyText="Acá vas a ver cuando alguien quiera sumarse a tus planes, te escriban o se acerque una junta."
         >
           <div className="space-y-1.5">
-            {avisos.map(a => (
+            {grupos.map(g => { const a = g.aviso; const leido = g.sinLeer === 0; return (
               <button
-                key={a.id}
-                onClick={() => abrir(a)}
+                key={g.ids.join(',')}
+                onClick={() => abrir(g)}
                 className={`w-full flex items-start gap-3 p-3 rounded-xl border text-left transition-colors min-h-[60px] ${
-                  a.read_at
+                  leido
                     ? 'bg-surface border-line'
                     // Tinte por opacidad y no bg-brand-50: un fondo claro fijo
                     // con texto de token (text-ink) queda blanco sobre blanco
@@ -139,17 +177,20 @@ export default function AvisosPage() {
               >
                 <span className="text-xl leading-none mt-0.5 shrink-0">{iconoDe(a)}</span>
                 <div className="flex-1 min-w-0">
-                  <p className={`text-sm leading-snug ${a.read_at ? 'text-ink-soft' : 'font-semibold text-ink'}`}>
+                  <p className={`text-sm leading-snug ${leido ? 'text-ink-soft' : 'font-semibold text-ink'}`}>
                     {a.title}
                   </p>
                   <p className="text-xs text-muted mt-0.5 leading-snug break-words">{a.body}</p>
-                  <p className="text-[0.65rem] text-faint mt-1">{cuandoFue(a.created_at)}</p>
+                  <p className="text-[0.65rem] text-faint mt-1">
+                    {cuandoFue(a.created_at)}
+                    {g.total > 1 && <> · {g.sinLeer > 1 ? `${g.sinLeer} mensajes nuevos` : `${g.total} mensajes`}</>}
+                  </p>
                 </div>
                 {/* El punto es más legible de un vistazo que un cambio de peso tipográfico */}
-                {!a.read_at && <span aria-label="Sin leer" className="w-2 h-2 rounded-full bg-brand-500 shrink-0 mt-1.5" />}
+                {!leido && <span aria-label="Sin leer" className="w-2 h-2 rounded-full bg-brand-500 shrink-0 mt-1.5" />}
                 {a.route && <ChevronRight size={15} className="text-faint shrink-0 mt-1" />}
               </button>
-            ))}
+            ); })}
 
             {hasNextPage && (
               <button
