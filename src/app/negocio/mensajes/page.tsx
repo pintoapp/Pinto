@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useRef, useEffect, useLayoutEffect, Suspense } from 'react';
+import { Fragment, useState, useRef, useEffect, useLayoutEffect, Suspense } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Send } from 'lucide-react';
+import { ArrowLeft, Send, Check, CheckCheck, X } from 'lucide-react';
+import { useVistoHasta, fueVisto } from '@/lib/chatVisto';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { sb } from '@/lib/sb';
 import { EmojiPicker } from '@/components/shared/EmojiPicker';
@@ -28,7 +29,9 @@ interface Msg {
   id: string;
   user_id: string;
   sender_role: 'user' | 'business';
-  message: string;
+  message: string | null;
+  /** Foto que mandó el cliente (o el negocio). Antes no se pedía y el negocio no la veía. */
+  image_url?: string | null;
   created_at: string;
   is_read: boolean;
 }
@@ -148,7 +151,7 @@ function NegocioMensajesInner() {
                   <p className="text-[0.55rem] text-faint shrink-0">{new Date(conv.last_at).toLocaleDateString('es-AR', { day: 'numeric', month: 'short' })}</p>
                 </div>
                 <p className="text-xs text-faint truncate mt-0.5">
-                  {conv.last_sender_role === 'business' ? 'Vos: ' : ''}{conv.last_message}
+                  {conv.last_sender_role === 'business' ? 'Vos: ' : ''}{conv.last_message || '📷 Foto'}
                 </p>
               </div>
               {conv.unread > 0 && (
@@ -222,7 +225,7 @@ function ChatThread({
     queryKey: ['biz_chat', businessId, userId],
     queryFn: async () => {
       let q = supabase.from('business_messages')
-        .select('id, user_id, sender_role, message, created_at, is_read')
+        .select('id, user_id, sender_role, message, image_url, created_at, is_read')
         .eq('business_id', businessId).eq('user_id', userId);
       if (lastAtRef.current) {
         q = q.gt('created_at', lastAtRef.current).order('created_at', { ascending: true }).limit(200);
@@ -245,6 +248,11 @@ function ChatThread({
   }, [thread.data]);
 
   // Marcar leído: solo si hay algo sin leer, y una vez por tanda.
+  // Hasta dónde leyó el cliente los mensajes del negocio (el visto).
+  const { data: vistoHasta } = useVistoHasta({ businessId, userId, autor: 'business' });
+  const ultimoMio = messages.filter(m => m.sender_role === 'business').at(-1)?.id;
+  const [fotoAbierta, setFotoAbierta] = useState<string | null>(null);
+
   const hasUnreadFromUser = unread > 0 || messages.some(m => m.sender_role === 'user' && !m.is_read);
   const lastUserMsgId = [...messages].reverse().find(m => m.sender_role === 'user')?.id;
   useEffect(() => {
@@ -286,7 +294,7 @@ function ChatThread({
         user_id: userId,
         sender_role: 'business',
         message: text,
-      }).select('id, user_id, sender_role, message, created_at, is_read').single());
+      }).select('id, user_id, sender_role, message, image_url, created_at, is_read').single());
       if (!row) throw new Error('No se pudo enviar el mensaje');
       return row as Msg;
     },
@@ -336,19 +344,46 @@ function ChatThread({
           <p className="text-center text-sm text-faint py-10">Todavía no hay mensajes en esta conversación</p>
         ) : (
           messages.map(msg => (
-            <div key={msg.id} className={`flex ${msg.sender_role === 'business' ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[75%] min-w-0 px-3.5 py-2 rounded-2xl text-sm ${
+            <Fragment key={msg.id}>
+            <div className={`flex ${msg.sender_role === 'business' ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[75%] min-w-0 rounded-2xl text-sm ${msg.image_url ? 'p-1' : 'px-3.5 py-2'} ${
                 msg.sender_role === 'business'
                   ? 'bg-accent-500 text-white rounded-br-md'
                   : 'bg-subtle text-ink rounded-bl-md'
               }`}>
-                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.message}</p>
-                <p className={`text-[0.5rem] mt-0.5 ${msg.sender_role === 'business' ? 'text-accent-200' : 'text-faint'}`}>
+                {msg.image_url && (
+                  <button type="button" onClick={() => setFotoAbierta(msg.image_url!)} aria-label="Ver foto" className="block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={msg.image_url} alt="Foto enviada en el chat" loading="lazy" decoding="async"
+                      className="rounded-xl max-h-72 w-auto max-w-full object-cover bg-black/5" />
+                  </button>
+                )}
+                {msg.message && <p className={`whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msg.image_url ? 'px-2.5 pt-1.5' : ''}`}>{msg.message}</p>}
+                <p className={`text-[0.65rem] mt-0.5 flex items-center justify-end gap-1 ${msg.image_url ? 'px-2.5 pb-1' : ''} ${msg.sender_role === 'business' ? 'text-accent-100' : 'text-faint'}`}>
                   {new Date(msg.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
+                  {msg.sender_role === 'business' && (fueVisto(msg.created_at, vistoHasta)
+                    ? <CheckCheck size={13} className="text-sky-200" aria-label="Visto" />
+                    : <Check size={13} aria-label="Enviado" />)}
                 </p>
               </div>
             </div>
+            {msg.id === ultimoMio && fueVisto(msg.created_at, vistoHasta) && (
+              <p className="text-right text-[0.65rem] text-faint -mt-1 pr-1">Visto</p>
+            )}
+            </Fragment>
           ))
+        )}
+        {fotoAbierta && (
+          <div role="dialog" aria-modal="true" aria-label="Foto" onClick={() => setFotoAbierta(null)}
+            className="fixed inset-0 z-[90] bg-black/90 flex items-center justify-center p-4">
+            <button type="button" onClick={() => setFotoAbierta(null)} aria-label="Cerrar"
+              className="absolute top-4 right-4 min-w-[44px] min-h-[44px] rounded-full bg-white/15 text-white flex items-center justify-center"
+              style={{ marginTop: 'env(safe-area-inset-top)' }}>
+              <X size={22} />
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={fotoAbierta} alt="Foto enviada en el chat" className="max-h-full max-w-full object-contain rounded-lg" />
+          </div>
         )}
         <div ref={chatEndRef} />
       </div>

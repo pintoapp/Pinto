@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useRef, useEffect, Suspense } from 'react';
+import { Fragment, useState, useRef, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, Send, MessageCircle, ImagePlus, X, Loader2 } from 'lucide-react';
+import { ArrowLeft, Send, MessageCircle, ImagePlus, X, Loader2, Check, CheckCheck } from 'lucide-react';
+import { useVistoHasta, fueVisto } from '@/lib/chatVisto';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -171,6 +172,9 @@ function MensajesUsuarioInner() {
   // sondeo aunque no hubiera nada nuevo. Ahora sólo cuando aparece algo sin
   // leer del negocio.
   const hayNoLeidos = !!thread?.some(m => m.sender_role === 'business' && !m.is_read);
+  // Hasta dónde leyó el negocio mis mensajes (el visto).
+  const { data: vistoHasta } = useVistoHasta({ businessId: selectedBusiness, userId: user?.id, autor: 'user' });
+  const ultimoMio = thread?.filter(m => m.sender_role === 'user').at(-1)?.id;
   useEffect(() => {
     if (!user || !selectedBusiness || !hayNoLeidos) return;
     let activo = true;
@@ -330,7 +334,8 @@ function MensajesUsuarioInner() {
               <p className="text-sm">Escribile a {nombreNegocio}: preguntá por un producto, un horario o mandale una foto.</p>
             </div>
           ) : thread?.map((msg) => (
-            <div key={msg.id} className={`flex ${msg.sender_role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <Fragment key={msg.id}>
+            <div className={`flex ${msg.sender_role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className={`max-w-[75%] rounded-2xl text-sm ${msg.image_url ? 'p-1' : 'px-3.5 py-2'} ${
                 msg.sender_role === 'user'
                   ? 'bg-brand-500 text-white rounded-br-md'
@@ -348,11 +353,18 @@ function MensajesUsuarioInner() {
                   </button>
                 )}
                 {msg.message && <p className={`break-words ${msg.image_url ? 'px-2.5 pt-1.5' : ''}`}>{msg.message}</p>}
-                <p className={`text-[0.7rem] mt-0.5 ${msg.image_url ? 'px-2.5 pb-1' : ''} ${msg.sender_role === 'user' ? 'text-white/80' : 'text-faint'}`}>
+                <p className={`text-[0.7rem] mt-0.5 flex items-center justify-end gap-1 ${msg.image_url ? 'px-2.5 pb-1' : ''} ${msg.sender_role === 'user' ? 'text-white/80' : 'text-faint'}`}>
                   {new Date(msg.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}
+                  {msg.sender_role === 'user' && (fueVisto(msg.created_at, vistoHasta)
+                    ? <CheckCheck size={13} className="text-sky-200" aria-label="Visto" />
+                    : <Check size={13} aria-label="Enviado" />)}
                 </p>
               </div>
             </div>
+            {msg.id === ultimoMio && fueVisto(msg.created_at, vistoHasta) && (
+              <p className="text-right text-[0.65rem] text-faint -mt-1 pr-1">Visto</p>
+            )}
+            </Fragment>
           ))}
           <div ref={chatEndRef} />
         </div>
