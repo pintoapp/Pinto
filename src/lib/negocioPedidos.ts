@@ -41,6 +41,8 @@ export interface BusinessRequest {
   updated_at: string;
   decided_at: string | null;
   completed_at: string | null;
+  /** 030: quien pidió era cliente Pintó Plus al crearlo. Sin 030 no viene. */
+  is_plus?: boolean;
   customer: { full_name: string | null; avatar_url: string | null } | null;
 }
 

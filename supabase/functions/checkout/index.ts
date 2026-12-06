@@ -57,11 +57,18 @@ async function suscribir(user: User, kind: 'plus' | 'business_plan', body: Recor
   const db = admin();
 
   let reason: string, amount: number, ref: string, back: string;
+  // Prueba gratis de Plus: el primer cobro se corre `plus_trial_days` días.
+  // Solo para quien nunca tuvo Plus (una suscripción que MP llegó a autorizar).
+  let trialDays = 0;
 
   if (kind === 'plus') {
-    const { data: cfg } = await db.from('platform_settings').select('plus_price').single();
+    const { data: cfg } = await db.from('platform_settings').select('plus_price, plus_trial_days, plus_launched_at').single();
+    if (!cfg?.plus_launched_at) return json({ error: 'Pintó Plus todavía no está disponible' }, 409);
     amount = Number(cfg?.plus_price ?? 0);
-    reason = 'Pintó Plus — insignia de verificado';
+    reason = 'Pintó Plus — beneficios en locales de Pintó';
+    const { count: antes } = await db.from('user_subscriptions').select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id).neq('status', 'pending');
+    if (!antes) trialDays = Math.max(0, Number(cfg?.plus_trial_days ?? 0));
     ref = `plus:${user.id}`;
     back = `${siteUrl()}/plus/?estado=listo`;
     const { data: ya } = await db.from('user_subscriptions').select('id').eq('user_id', user.id).eq('status', 'active').maybeSingle();
@@ -88,7 +95,10 @@ async function suscribir(user: User, kind: 'plus' | 'business_plan', body: Recor
       payer_email: user.email,
       back_url: back,
       status: 'pending',
-      auto_recurring: { frequency: 1, frequency_type: 'months', transaction_amount: amount, currency_id: 'ARS' },
+      auto_recurring: {
+        frequency: 1, frequency_type: 'months', transaction_amount: amount, currency_id: 'ARS',
+        ...(trialDays > 0 ? { start_date: new Date(Date.now() + trialDays * 86_400_000).toISOString() } : {}),
+      },
       notification_url: `${functionsUrl()}/mp-webhook`,
     },
   });

@@ -11,6 +11,9 @@ import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { SelectorTema } from '@/components/shared/SelectorTema';
 import { PushCard } from '@/components/pwa/PushCard';
+import { AnilloPlus } from '@/components/plus/AnilloPlus';
+import { usePlusProgram, useMyPlusSummary, ahorroDelMes } from '@/lib/plus';
+import { formatMoney } from '@/lib/money';
 
 function getAge(birthYear: number | null): string | null {
   if (!birthYear) return null;
@@ -49,17 +52,26 @@ function UserProfile() {
   const ageRange = profile?.show_age ? getAge(profile.birth_year) : null;
   const rep = getRepLabel(profile?.reputation_score ?? 50);
 
+  // Pintó Plus (030): al Plus se le muestra cuánto ahorró este mes; al resto,
+  // una entrada discreta cuando el club ya arrancó.
+  const esPlus = !!profile?.is_verified;
+  const { data: plusProgram } = usePlusProgram();
+  const { data: plusSummary } = useMyPlusSummary(esPlus);
+  const ahorroPlus = ahorroDelMes(plusSummary);
+
   return (
     <div className="max-w-lg mx-auto pb-6">
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-start gap-4">
-          <div className="w-20 h-20 rounded-2xl bg-brand-100 flex items-center justify-center text-2xl font-bold text-brand-600 shadow-lg shadow-brand-500/10 shrink-0">
-            {profile?.avatar_url ? (
-              <img src={profile.avatar_url} alt="" className="w-full h-full rounded-2xl object-cover" />
-            ) : (
-              <span className="text-3xl">😎</span>
-            )}
-          </div>
+          <AnilloPlus activo={esPlus} redondeo="rounded-2xl">
+            <div className="w-20 h-20 rounded-2xl bg-brand-100 flex items-center justify-center text-2xl font-bold text-brand-600 shadow-lg shadow-brand-500/10 shrink-0">
+              {profile?.avatar_url ? (
+                <img src={profile.avatar_url} alt="" className="w-full h-full rounded-2xl object-cover" />
+              ) : (
+                <span className="text-3xl">😎</span>
+              )}
+            </div>
+          </AnilloPlus>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-display font-bold truncate">{profile?.full_name || 'Usuario'}</h1>
@@ -68,7 +80,7 @@ function UserProfile() {
             <p className="text-xs text-muted">{user!.email}</p>
             <div className="flex items-center gap-2 mt-1 flex-wrap">
               <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-600">🧑 Usuario</span>
-              {(profile as any)?.is_verified && <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300">✅ Verificado</span>}
+              {esPlus && <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">⭐ Plus · Verificado</span>}
               {ageRange && <span className="text-xs text-faint">{ageRange}</span>}
               {(profile?.zone as any)?.name && (
                 <span className="flex items-center gap-0.5 text-xs text-faint"><MapPin size={10} /> {(profile?.zone as any)?.name}</span>
@@ -133,14 +145,31 @@ function UserProfile() {
           <span className="font-medium text-sm">Promos que reservé</span>
           <ChevronRight size={16} className="ml-auto text-faint" />
         </Link>
-        <Link href="/plus" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
-          <span className="text-xl">⭐</span>
-          <div>
-            <span className="font-medium text-sm block">Pintó Plus</span>
-            <span className="text-[0.6rem] text-faint">{profile?.is_verified ? 'Activo: tenés la insignia de verificado' : 'Insignia de verificado y prioridad en planes'}</span>
-          </div>
-          <ChevronRight size={16} className="ml-auto text-faint" />
-        </Link>
+        {esPlus ? (
+          <Link href="/plus" className="flex items-center gap-3 p-4 rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/10 shadow-sm">
+            <span className="text-xl">⭐</span>
+            <div>
+              <span className="font-medium text-sm block text-amber-900 dark:text-amber-200">
+                {plusSummary ? `Este mes ahorraste ${formatMoney(ahorroPlus)} con Plus` : 'Pintó Plus'}
+              </span>
+              <span className="text-[0.6rem] text-amber-800/80 dark:text-amber-300/80">Tu tarjeta Plus y tus beneficios</span>
+            </div>
+            <ChevronRight size={16} className="ml-auto text-amber-700/60" />
+          </Link>
+        ) : (
+          <Link href="/plus" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
+            <span className="text-xl">⭐</span>
+            <div>
+              <span className="font-medium text-sm block">Pintó Plus: salí más, pagá menos</span>
+              <span className="text-[0.6rem] text-faint">
+                {plusProgram && !plusProgram.launched
+                  ? 'Muy pronto: beneficios en locales. Anotate y te avisamos'
+                  : 'Beneficios en locales, promos antes que nadie y sellos dobles'}
+              </span>
+            </div>
+            <ChevronRight size={16} className="ml-auto text-faint" />
+          </Link>
+        )}
         <Link href="/favoritos" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
           <span className="text-xl">❤️</span>
           <span className="font-medium text-sm">Favoritos</span>

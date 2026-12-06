@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowDown, ArrowUp, CalendarCheck, Eye, Heart, Lightbulb, MapPin, MessageCircle, PlaySquare,
-  ShoppingBag, Tag, Ticket, UserX,
+  ShoppingBag, Star, Tag, Ticket, UserX,
 } from 'lucide-react';
 import { useMyBusiness } from '@/lib/business';
 import { tap } from '@/lib/haptics';
 import { periodos, plataRedonda, useValueReport, type PeriodoId, type ValueReport } from '@/lib/negocioPedidos';
+import { perkDe, usePlusReport, type BusinessPlusCols, type PlusReport } from '@/lib/negocioPlus';
 import { Banner, BusinessGate, PageHeader } from '@/components/business/kit';
 
 /**
@@ -37,6 +38,9 @@ export default function ResultadosPage() {
   const actualQ = useValueReport(bid, periodo.actual);
   const anteriorQ = useValueReport(bid, periodo.anterior);
   const r = actualQ.data;
+  // Clientes Plus (030), mismo período.
+  const plusQ = usePlusReport(bid, periodo.actual);
+  const perk = perkDe(business as (typeof business & BusinessPlusCols) | null);
 
   return (
     <div className="max-w-lg mx-auto pb-[calc(5rem+env(safe-area-inset-bottom,0px))]">
@@ -90,6 +94,8 @@ export default function ResultadosPage() {
               <Desglose r={r} />
 
               <ComoTeEncuentran r={r} />
+
+              <ClientesPlus loading={plusQ.isLoading} report={plusQ.data} failed={!!plusQ.error} perk={perk?.perk ?? null} />
 
               {r.avg_ticket == null && <InvitarTicket />}
 
@@ -314,6 +320,56 @@ function Fila({ Icon, label, valor, extra }: { Icon: typeof Eye; label: string; 
         {extra && <span className="block text-[0.65rem] text-faint">{extra}</span>}
       </span>
     </div>
+  );
+}
+
+// ------------------------------------------------------------
+// Clientes Plus (030)
+// ------------------------------------------------------------
+
+function ClientesPlus({
+  loading, report, failed, perk,
+}: { loading: boolean; report?: PlusReport; failed: boolean; perk: string | null }) {
+  // Sin 030 o con la consulta caída: el bloque no aparece. El resto de la
+  // pantalla no depende de él.
+  if (loading) return <div className="skeleton h-28 rounded-3xl" aria-busy="true" />;
+  if (failed || !report) return null;
+
+  if (!perk) {
+    return (
+      <Link
+        href="/negocio/ajustes/#beneficio-plus"
+        onClick={() => { void tap(); }}
+        className="flex items-start gap-3 rounded-3xl border border-dashed border-amber-400 bg-amber-50 dark:bg-amber-500/10 p-4 active:scale-[0.99] transition"
+      >
+        <span className="text-2xl" aria-hidden>⭐</span>
+        <span className="flex-1 min-w-0">
+          <span className="block font-display font-bold text-ink">Clientes Plus</span>
+          <span className="block text-sm text-ink-soft mt-0.5">
+            Sumá un beneficio Plus y atraé a los clientes que más salen.
+            {report.plus_followers > 0 && (
+              <> {report.plus_followers} de tus seguidores {report.plus_followers === 1 ? 'es' : 'son'} Plus.</>
+            )}
+          </span>
+          <span className="block text-sm font-bold text-amber-600 dark:text-amber-400 mt-1.5">Cargar beneficio Plus ›</span>
+        </span>
+      </Link>
+    );
+  }
+
+  return (
+    <section>
+      <h2 className="flex items-center gap-2 font-display font-bold text-ink mb-2 px-1">
+        <Star size={18} className="text-amber-500" fill="currentColor" /> Clientes Plus
+      </h2>
+      <div className="rounded-3xl border border-amber-300 dark:border-amber-500/40 bg-surface shadow-sm divide-y divide-line">
+        <Fila Icon={Star} label="Clientes Plus que vinieron" valor={report.plus_people} />
+        <Fila Icon={Ticket} label="Beneficios Plus usados" valor={report.perk_uses}
+          extra={report.perk_value > 0 ? `${plataRedonda(report.perk_value)} en beneficios` : undefined} />
+        <Fila Icon={Heart} label="Seguidores Plus" valor={report.plus_followers} />
+      </div>
+      <p className="text-[0.7rem] text-muted mt-1.5 px-1">Tu beneficio: {perk}. El valor es el que cargaste en Ajustes.</p>
+    </section>
   );
 }
 

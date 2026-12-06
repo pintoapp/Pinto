@@ -14,6 +14,7 @@ import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
 import { exito, error as hapticError, aviso } from '@/lib/haptics';
 import { NegocioHub } from '@/components/business/NegocioHub';
 import { rangoEsteMes, usePendingRequestsCount, useValueReport } from '@/lib/negocioPedidos';
+import type { BusinessPlusCols } from '@/lib/negocioPlus';
 
 export default function NegocioDashboard() {
   const queryClient = useQueryClient();
@@ -237,6 +238,24 @@ export default function NegocioDashboard() {
       <div className="px-4 pb-4">
         <NegocioHub businessId={business.id} badges={{ pedidos: pendientes, reservas: stats?.reservations ?? 0 }} />
       </div>
+
+      {/*
+        Beneficio Plus (030). null = la columna existe y está vacía; sin
+        030 la columna no viene (undefined) y no se ofrece nada.
+      */}
+      {(business as typeof business & BusinessPlusCols).plus_perk === null && (
+        <Link
+          href="/negocio/ajustes/#beneficio-plus"
+          className="mx-4 mb-4 flex items-center gap-3 min-h-[56px] rounded-2xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 p-3 active:scale-[0.99] transition"
+        >
+          <span className="text-xl" aria-hidden>⭐</span>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold text-ink">Sumá un beneficio Plus</p>
+            <p className="text-xs text-muted">Atraé a los clientes Pintó Plus: los que más salen.</p>
+          </div>
+          <span className="text-lg text-amber-600" aria-hidden>›</span>
+        </Link>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-4 gap-2 px-4 pb-4">

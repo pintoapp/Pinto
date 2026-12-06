@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { MapPin, Shield, Calendar, Star } from 'lucide-react';
 import type { Profile } from '@/types/database';
+import { AnilloPlus } from '@/components/plus/AnilloPlus';
 
 interface ProfileCardProps {
   profile: Profile;
@@ -37,14 +38,16 @@ export function ProfileCard({ profile, compact, showActions, onAccept, onReject,
     <div className="bg-surface rounded-2xl border border-line shadow-sm overflow-hidden">
       <Link href={`/perfil/ver?id=${profile.id}`} className="block p-4">
         <div className="flex items-start gap-3">
-          {/* Avatar */}
-          <div className="w-14 h-14 rounded-xl bg-brand-100 flex items-center justify-center text-xl font-bold text-brand-600 shrink-0">
-            {profile.avatar_url ? (
-              <img src={profile.avatar_url} alt="" className="w-full h-full rounded-xl object-cover" />
-            ) : (
-              profile.full_name?.[0]?.toUpperCase() ?? '?'
-            )}
-          </div>
+          {/* Avatar (anillo dorado si tiene Pintó Plus) */}
+          <AnilloPlus activo={profile.is_verified} redondeo="rounded-xl">
+            <div className="w-14 h-14 rounded-xl bg-brand-100 flex items-center justify-center text-xl font-bold text-brand-600 shrink-0">
+              {profile.avatar_url ? (
+                <img src={profile.avatar_url} alt="" className="w-full h-full rounded-xl object-cover" />
+              ) : (
+                profile.full_name?.[0]?.toUpperCase() ?? '?'
+              )}
+            </div>
+          </AnilloPlus>
 
           {/* Info */}
           <div className="flex-1 min-w-0">

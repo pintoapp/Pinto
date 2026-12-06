@@ -18,7 +18,7 @@ Lo único que se cobra va a la cuenta de Mercado Pago de Pintó:
 | Ingreso | Quién paga | Cómo | Dónde se ve |
 |---|---|---|---|
 | **Mensualidad del negocio** (Starter / Pro) | El negocio | Suscripción de MP, débito automático | Admin → Ingresos |
-| **Pintó Plus** | Personas que quieren la insignia de verificado | Suscripción de MP | Admin → Ingresos |
+| **Pintó Plus** | Personas: club de beneficios en los locales (ver abajo) | Suscripción de MP, primera semana gratis | Admin → Ingresos |
 
 Nadie transfiere nada a mano.
 
@@ -40,6 +40,38 @@ Nadie transfiere nada a mano.
   reservaron o hicieron check-in (como mucho una vez cada 30 días, y nunca a
   quien bloqueó al dueño o apagó los avisos de ese negocio). Migraciones
   `026` y `027`.
+
+### Pintó Plus: el club de beneficios (migración `030`)
+
+Plus se vende por lo que le da a la persona, no como insignia:
+
+- **Beneficio Plus en cada local.** El negocio carga en Ajustes algo fijo
+  para Plus ("postre de regalo", "10% extra") y cuánto vale más o menos. Se
+  ve con una etiqueta dorada en su perfil, su carta y sus promos. El cliente
+  muestra su **tarjeta Plus** (QR en `/plus`) y el negocio la escanea en
+  *Validar reserva*, o lo aplica desde una reserva o un pedido. Uno por
+  persona, por local, por día. Lo da el local: a Pintó no le cuesta nada.
+- **Promos con cupo, 2 h antes que nadie** (`plus_early_minutes`). A los
+  Plus que siguen al local les llega el aviso.
+- **Sellos dobles** en las tarjetas de fidelidad.
+- **Prioridad:** sus reservas y pedidos llegan marcados "⭐ Cliente Plus" y
+  arriba de la bandeja.
+- **Cuánto ahorraste:** `/plus` y el perfil muestran el ahorro del mes.
+- Insignia de verificado y anillo dorado en la foto.
+- **Primera semana gratis** (`plus_trial_days`) para quien nunca tuvo Plus:
+  el primer cobro de Mercado Pago se corre esos días.
+
+**Lanzamiento:** Plus no se vende hasta que haya `plus_min_businesses` (10)
+locales visibles con beneficio. Antes, `/plus` muestra el avance ("7 de 10")
+y la gente se anota; al llegar al mínimo se lanza solo, les avisa, y queda
+lanzado aunque después baje. Para cambiar los números:
+
+```sql
+update public.platform_settings set plus_min_businesses = 5, plus_early_minutes = 90, plus_trial_days = 7;
+```
+
+El negocio ve en **Lo que Pintó te trajo** cuántos clientes Plus le llegaron
+y cuánto beneficio dio.
 
 ### "Verificado" = pagó
 
@@ -95,7 +127,7 @@ y lo que conteste MP es lo que cuenta. Si la notificación trae firma
 
 ### 4. Migraciones
 
-Correr en orden hasta la `028`. Todas se pueden volver a correr sin romper
+Correr en orden hasta la `030`. Todas se pueden volver a correr sin romper
 nada. La `027` borra las tablas de pedidos solo si están vacías.
 
 ### 5. Precios

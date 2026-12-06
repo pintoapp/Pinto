@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ProfileCard } from '@/components/shared/ProfileCard';
+import { AnilloPlus } from '@/components/plus/AnilloPlus';
 import { useCampaignTiers } from '@/lib/offers';
 import { OfferLadder } from '@/components/shared/OfferLadder';
 import Link from 'next/link';
@@ -37,7 +38,7 @@ function PlanDetailInner() {
       if (!id) return null;
       const data = await sb(supabase
         .from('social_plans')
-        .select(`*, creator:profiles!creator_id(id, full_name, avatar_url, reputation_score, bio, birth_year, show_age,
+        .select(`*, creator:profiles!creator_id(id, full_name, avatar_url, is_verified, reputation_score, bio, birth_year, show_age,
                     plans_created_count, plans_joined_count, interests_text, zone:zones(name)),
                   campaign:campaigns(id, title, short_description, valid_weekdays, valid_from_time, valid_until_time, terms,
                     business:businesses(name, address)),
@@ -54,7 +55,7 @@ function PlanDetailInner() {
       if (!id) return [];
       const data = await sb(supabase
         .from('social_plan_members')
-        .select(`*, user:profiles(id, full_name, avatar_url, reputation_score, zone:zones(name))`)
+        .select(`*, user:profiles(id, full_name, avatar_url, is_verified, reputation_score, zone:zones(name))`)
         .eq('plan_id', id).order('joined_at'));
       return data ?? [];
     },
@@ -72,7 +73,7 @@ function PlanDetailInner() {
       if (!id) return [];
       const data = await sb(supabase
         .from('social_plan_requests')
-        .select(`*, user:profiles(id, full_name, avatar_url, reputation_score, bio, birth_year, show_age,
+        .select(`*, user:profiles(id, full_name, avatar_url, is_verified, reputation_score, bio, birth_year, show_age,
                     plans_created_count, plans_joined_count, interests_text, zone:zones(name))`)
         .eq('plan_id', id).eq('status', 'pending').order('created_at'));
       return data ?? [];
@@ -386,9 +387,11 @@ function PlanDetailInner() {
                 className={`flex items-center gap-1.5 border rounded-full px-3 py-1.5 text-sm ${
                   isBlocked(m.user_id) ? 'bg-canvas border-line-strong opacity-70' : 'bg-surface border-line'
                 }`}>
-                <span className="w-6 h-6 rounded-full bg-brand-100 flex items-center justify-center text-[0.55rem] font-bold text-brand-600">
-                  {m.user?.full_name?.[0]?.toUpperCase() ?? '?'}
-                </span>
+                <AnilloPlus activo={m.user?.is_verified}>
+                  <span className="w-6 h-6 rounded-full bg-brand-100 flex items-center justify-center text-[0.55rem] font-bold text-brand-600">
+                    {m.user?.full_name?.[0]?.toUpperCase() ?? '?'}
+                  </span>
+                </AnilloPlus>
                 <span className="text-xs font-medium">{m.user?.full_name}</span>
                 {m.role === 'creator' && <span className="text-[0.55rem] text-accent-500">👑</span>}
                 {/*

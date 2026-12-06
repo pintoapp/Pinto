@@ -12,6 +12,7 @@ import type { Profile, UserInterest } from '@/types/database';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
+import { AnilloPlus } from '@/components/plus/AnilloPlus';
 
 function getAge(birthYear: number | null): string | null {
   if (!birthYear) return null;
@@ -131,12 +132,16 @@ function VerPerfilInner() {
 
       {/* Hero */}
       <div className="px-4 pt-4 text-center">
-        <div className="w-24 h-24 rounded-2xl bg-brand-100 flex items-center justify-center text-3xl font-bold text-brand-600 mx-auto mb-3 shadow-lg shadow-brand-500/10">
-          {profile.avatar_url ? (
-            <img src={profile.avatar_url} alt="" className="w-full h-full rounded-2xl object-cover" />
-          ) : (
-            profile.full_name?.[0]?.toUpperCase() ?? '?'
-          )}
+        <div className="flex justify-center mb-3">
+        <AnilloPlus activo={profile.is_verified} redondeo="rounded-2xl">
+          <div className="w-24 h-24 rounded-2xl bg-brand-100 flex items-center justify-center text-3xl font-bold text-brand-600 shadow-lg shadow-brand-500/10">
+            {profile.avatar_url ? (
+              <img src={profile.avatar_url} alt="" className="w-full h-full rounded-2xl object-cover" />
+            ) : (
+              profile.full_name?.[0]?.toUpperCase() ?? '?'
+            )}
+          </div>
+        </AnilloPlus>
         </div>
         <h1 className="text-xl font-display font-bold">{profile.full_name}</h1>
         <div className="flex items-center justify-center gap-2 mt-1 flex-wrap">

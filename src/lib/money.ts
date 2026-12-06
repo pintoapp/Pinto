@@ -43,9 +43,12 @@ export function parseMoney(input: string | null | undefined): number | null {
 
 /** Formatea un número como pesos argentinos. */
 export function formatMoney(value: number): string {
+  // "$ 2.499", no "$ 2.499,00": los centavos solo cuando los hay.
+  const decimales = Number.isInteger(Math.round(value * 100) / 100) ? 0 : 2;
   return new Intl.NumberFormat('es-AR', {
     style: 'currency',
     currency: 'ARS',
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimales,
+    maximumFractionDigits: decimales,
   }).format(value);
 }

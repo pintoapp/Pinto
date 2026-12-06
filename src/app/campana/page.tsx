@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { ArrowLeft, MapPin, Clock, Users, Heart, Share2, CalendarCheck, Store, UserPlus, ChevronRight } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
@@ -13,6 +13,8 @@ import { OfferLadder } from '@/components/shared/OfferLadder';
 import Link from 'next/link';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { BeneficioPlus } from '@/components/plus/BeneficioPlus';
+import { cuandoAbre, esErrorSoloPlus } from '@/lib/plus';
 
 const TYPE_LABELS: Record<string, string> = {
   promo: '🏷️ Promo',
@@ -25,7 +27,7 @@ function CampaignDetailInner() {
   const searchParams = useSearchParams();
   const id = searchParams.get('id');
   const router = useRouter();
-  const { user, role, loading: authLoading } = useAuth();
+  const { user, profile, role, loading: authLoading } = useAuth();
   const queryClient = useQueryClient();
   const [partySize, setPartySize] = useState(1);
   const { data: tiers } = useCampaignTiers(id);
@@ -40,7 +42,7 @@ function CampaignDetailInner() {
       if (!id) return null;
       const data = await sb(supabase
         .from('campaigns')
-        .select(`*, business:businesses(id, name, slug, address, phone, instagram, logo_url, description)`)
+        .select(`*, business:businesses(id, name, slug, address, phone, instagram, logo_url, description, plus_perk)`)
         .eq('id', id)
         .single());
 
@@ -55,7 +57,7 @@ function CampaignDetailInner() {
           business_id: data.business_id,
         }).then(() => undefined, () => undefined);
       }
-      return data as (Campaign & { business: any }) | null;
+      return data as (Campaign & { business: any; public_at?: string | null }) | null;
     },
     enabled: !!id,
   });
@@ -128,6 +130,34 @@ function CampaignDetailInner() {
   const errorAccion =
     (reserve.error ?? cancelReservation.error ?? toggleFavorite.error) as Error | null;
 
+  // ── Acceso anticipado Plus (030) ──
+  // Mientras public_at esté en el futuro, solo Plus puede reservar (lo hace
+  // cumplir la policy de reservations). Se re-dibuja solo cuando llega la
+  // hora, para que el botón se habilite sin recargar.
+  const esPlus = !!profile?.is_verified;
+  const publicAt = campaign?.public_at ?? null;
+  const [ahora, setAhora] = useState(() => Date.now());
+  useEffect(() => {
+    if (!publicAt) return;
+    const ms = new Date(publicAt).getTime() - Date.now();
+    if (ms <= 0) { setAhora(Date.now()); return; }
+    const t = setTimeout(() => setAhora(Date.now()), Math.min(ms + 500, 2_147_000_000));
+    return () => clearTimeout(t);
+  }, [publicAt]);
+  const soloPlus = !!publicAt && new Date(publicAt).getTime() > ahora;
+
+  // El insert lo rechazó la policy: la promo seguía siendo solo para Plus
+  // (o el Plus se venció). Se refresca la promo y el perfil por si cambió.
+  const rechazoSoloPlus = !!reserve.error && esErrorSoloPlus(reserve.error);
+  useEffect(() => {
+    if (!rechazoSoloPlus) return;
+    void queryClient.invalidateQueries({ queryKey: ['campaign', id] });
+    void queryClient.invalidateQueries({ queryKey: ['plus_program'] });
+  }, [rechazoSoloPlus, queryClient, id]);
+  const mensajeError = rechazoSoloPlus
+    ? `Esta promo todavía es solo para Plus${publicAt ? `: abre para todos ${cuandoAbre(publicAt)}` : ''}.`
+    : errorAccion?.message || 'No se pudo completar. Probá de nuevo.';
+
   // Ver la nota en planes/detalle: sin el id, la query queda deshabilitada
   // y `!id || isLoading` dejaba el spinner girando indefinidamente.
   if (isLoading || (authLoading && !!id)) return <PageSpinner onRetry={() => void refetch()} />;
@@ -187,10 +217,19 @@ function CampaignDetailInner() {
           <span className="text-xs font-semibold px-3 py-1 rounded-full bg-brand-50 text-brand-600">{TYPE_LABELS[campaign.type]}</span>
           {campaign.is_free && <span className="text-xs font-semibold px-3 py-1 rounded-full bg-green-50 text-green-600 dark:bg-green-500/15 dark:text-green-300">Gratis</span>}
           {campaign.is_featured && <span className="text-xs font-semibold px-3 py-1 rounded-full bg-yellow-50 text-yellow-600 dark:bg-yellow-500/15 dark:text-yellow-300">⭐ Destacado</span>}
+          {soloPlus && esPlus && (
+            <span className="text-xs font-semibold px-3 py-1 rounded-full border border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300">
+              ⭐ Acceso anticipado Plus
+            </span>
+          )}
         </div>
 
         <h1 className="text-xl font-display font-bold">{campaign.title}</h1>
         <p className="text-muted text-sm leading-relaxed">{campaign.full_description || campaign.short_description}</p>
+
+        {campaign.business?.plus_perk && role !== 'business' && (
+          <BeneficioPlus perk={campaign.business.plus_perk} esPlus={esPlus} className="max-w-full" />
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-canvas rounded-xl p-3">
@@ -304,7 +343,7 @@ function CampaignDetailInner() {
         <div className="max-w-lg mx-auto">
           {errorAccion && (
             <p role="alert" className="text-xs text-red-500 text-center mb-2">
-              {errorAccion.message || 'No se pudo completar. Probá de nuevo.'}
+              {mensajeError}
             </p>
           )}
           {myReservation ? (
@@ -323,6 +362,16 @@ function CampaignDetailInner() {
               >
                 {cancelReservation.isPending ? 'Cancelando...' : 'Cancelar'}
               </button>
+            </div>
+          ) : campaign.requires_reservation && role !== 'business' && soloPlus && !esPlus ? (
+            <div className="space-y-2">
+              <button disabled
+                className="w-full py-3 bg-subtle text-muted font-semibold rounded-xl min-h-[44px] cursor-not-allowed">
+                Abre para todos {cuandoAbre(publicAt!)}
+              </button>
+              <Link href="/plus" className="flex items-center justify-center gap-1 min-h-[36px] text-sm font-semibold text-amber-700 dark:text-amber-300">
+                ⭐ Con Plus la reservás ya <ChevronRight size={14} />
+              </Link>
             </div>
           ) : campaign.requires_reservation && role !== 'business' ? (
             <div className="flex items-center gap-3">

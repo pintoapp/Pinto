@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Camera, CameraOff, Gift, Keyboard } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, Camera, CameraOff, Gift, Keyboard, Star } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQueryClient } from '@tanstack/react-query';
-import { decodeReservationQR } from '@/lib/qr';
+import { useMyBusiness } from '@/lib/business';
+import { classifyScannedCode, perkDe, redeemPlusPerk, type BusinessPlusCols, type PlusRedeemResult } from '@/lib/negocioPlus';
 import { exito, error as hapticError, aviso } from '@/lib/haptics';
 
 /**
@@ -22,7 +24,22 @@ import { exito, error as hapticError, aviso } from '@/lib/haptics';
  * Safari y en Firefox no existe: ahí se decodifica el cuadro con jsQR
  * sobre un <canvas> (se carga solo si hace falta). Y si no hay cámara o
  * permiso, queda la carga manual del código de 8 caracteres.
+ *
+ * Desde 030 también lee la tarjeta Pintó Plus ("PLUS:XXXXXXXX", o sus 8
+ * caracteres a mano) y aplica el beneficio Plus del local. Y si la reserva
+ * que se valida es de un cliente Plus, ofrece aplicarle el beneficio ahí
+ * mismo.
  */
+
+interface Stamps {
+  stamp_id: string;
+  current: number;
+  required: number;
+  reward: string;
+  /** 2 cuando el cliente es Plus: sellos dobles (030). */
+  added?: number;
+  ready: boolean;
+}
 
 interface CheckinResult {
   ok: boolean;
@@ -30,7 +47,7 @@ interface CheckinResult {
   user_name?: string;
   party_size?: number;
   reservation_id?: string;
-  stamps?: { stamp_id: string; current: number; required: number; reward: string; ready: boolean } | null;
+  stamps?: Stamps | null;
   /** Lo devuelve campaign_offer() dentro de redeem_reservation (migración 014). */
   offer?: {
     ok: boolean;
@@ -38,6 +55,17 @@ interface CheckinResult {
     tier: { label: string; min_people: number } | null;
     next_tier: { label: string; people_missing: number } | null;
   } | null;
+  /**
+   * 030: null si el cliente no es Plus; { perk: null } si es Plus pero el
+   * negocio no cargó beneficio; si no, el beneficio y si ya lo usó hoy.
+   */
+  plus?: { perk: string | null; value?: number | string; used_today?: boolean } | null;
+}
+
+/** El beneficio Plus que se aplicó (o no) desde una reserva validada. */
+interface PlusApply {
+  busy: boolean;
+  result: PlusRedeemResult | null;
 }
 
 // BarcodeDetector todavía no está en los tipos del DOM
@@ -56,6 +84,11 @@ export default function CheckinPage() {
   const router = useRouter();
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const { business } = useMyBusiness();
+  const tienePerk = !!perkDe(business as (typeof business & BusinessPlusCols) | null);
+  // El loop de la cámara captura submitCode una vez: el dato va en un ref.
+  const tienePerkRef = useRef(tienePerk);
+  tienePerkRef.current = tienePerk;
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -77,6 +110,9 @@ export default function CheckinPage() {
   const [cameraError, setCameraError] = useState('');
   const [manualCode, setManualCode] = useState('');
   const [result, setResult] = useState<CheckinResult | null>(null);
+  // Tarjeta Plus leída (en vez de una reserva). Se muestra una u otra.
+  const [plusCard, setPlusCard] = useState<PlusRedeemResult | null>(null);
+  const [plusApply, setPlusApply] = useState<PlusApply>({ busy: false, result: null });
   const [submitting, setSubmitting] = useState(false);
   const [lastStampId, setLastStampId] = useState<string | null>(null);
   const [redeeming, setRedeeming] = useState(false);
@@ -100,18 +136,53 @@ export default function CheckinPage() {
     if (mountedRef.current) setScanning(false);
   }, []);
 
+  const onSuccess = useCallback(() => {
+    void exito();
+    stopCamera();
+    queryClient.invalidateQueries({ queryKey: ['pending_reservations'] });
+    queryClient.invalidateQueries({ queryKey: ['business_stats'] });
+    queryClient.invalidateQueries({ queryKey: ['business_reservations'] });
+    queryClient.invalidateQueries({ queryKey: ['business_plus_report'] });
+  }, [queryClient, stopCamera]);
+
+  /** Tarjeta Plus: aplica el beneficio. `fallback` = el código podía ser de una reserva. */
+  const submitPlusCard = useCallback(async (code: string, fallback: boolean) => {
+    const res = await redeemPlusPerk({ p_code: code });
+    if (!mountedRef.current) return;
+    if (!res.ok && fallback) {
+      // Se probó primero como reserva y no existía: el mensaje tiene que
+      // hablar de las dos cosas, no solo de la tarjeta.
+      if (res.error === 'Esa tarjeta Plus no existe') {
+        res.error = 'Código inválido: no es una reserva ni una tarjeta Plus';
+      } else if (!tienePerkRef.current) {
+        res.error = 'No encontramos una reserva con ese código. Si es una tarjeta Plus, primero cargá tu beneficio Plus en Ajustes.';
+      }
+    }
+    if (res.ok) {
+      setResult(null);
+      setPlusCard(res);
+      setLastStampId(res.stamps?.stamp_id ?? null);
+      onSuccess();
+    } else {
+      setPlusCard(null);
+      setResult({ ok: false, error: res.error ?? 'No se pudo aplicar el beneficio Plus' });
+      void hapticError();
+    }
+  }, [onSuccess]);
+
   const submitCode = useCallback(async (rawCode: string, fromCamera = false) => {
-    const code = decodeReservationQR(rawCode);
+    const scanned = classifyScannedCode(rawCode);
     if (fromCamera) {
       // El mismo QR dentro de los 6 s siguientes se ignora: ya se mostró
       // el resultado. Si el negocio quiere reintentar, lo aleja y lo vuelve
       // a acercar (o usa el código manual).
-      const key = code ?? rawCode;
+      const key = scanned.kind === 'invalid' ? rawCode : scanned.code;
       const last = lastCodeRef.current;
       if (last && last.code === key && Date.now() - last.at < 6000) return;
       lastCodeRef.current = { code: key, at: Date.now() };
     }
-    if (!code) {
+    if (scanned.kind === 'invalid') {
+      setPlusCard(null);
       setResult({ ok: false, error: 'El código no tiene el formato de Pintó' });
       if (fromCamera) void aviso();
       return;
@@ -119,38 +190,67 @@ export default function CheckinPage() {
     if (busyRef.current) return;
     busyRef.current = true;
     setSubmitting(true);
+    setPlusApply({ busy: false, result: null });
     try {
+      if (scanned.kind === 'plus') {
+        await submitPlusCard(scanned.code, false);
+        return;
+      }
       const { data, error } = await supabase.rpc('redeem_reservation', {
-        p_code: code,
+        p_code: scanned.code,
         p_party_size: partySizeRef.current ? parseInt(partySizeRef.current) : null,
       });
       if (error) throw error;
       const res = data as CheckinResult;
       if (!mountedRef.current) return;
+      // 8 caracteres sin prefijo que no son de ninguna reserva: puede ser
+      // una tarjeta Plus tipeada a mano.
+      if (!res.ok && res.error === 'Código inválido' && scanned.kind === 'ambiguous') {
+        await submitPlusCard(scanned.code, true);
+        return;
+      }
+      setPlusCard(null);
       setResult(res);
       setLastStampId(res.stamps?.stamp_id ?? null);
       if (res.ok) {
-        void exito();
-        stopCamera();
-        queryClient.invalidateQueries({ queryKey: ['pending_reservations'] });
-        queryClient.invalidateQueries({ queryKey: ['business_stats'] });
-        queryClient.invalidateQueries({ queryKey: ['business_reservations'] });
+        onSuccess();
       } else {
         void hapticError();
       }
     } catch (err: any) {
       void hapticError();
-      if (mountedRef.current) setResult({ ok: false, error: err?.message ?? 'No se pudo validar la reserva' });
+      if (mountedRef.current) {
+        setPlusCard(null);
+        setResult({ ok: false, error: err?.message ?? 'No se pudo validar la reserva' });
+      }
     } finally {
       if (mountedRef.current) setSubmitting(false);
       busyRef.current = false;
     }
-  }, [queryClient, stopCamera]);
+  }, [onSuccess, submitPlusCard]);
+
+  /** "Aplicar beneficio Plus" después de validar la reserva de un cliente Plus. */
+  const applyPlusFromReservation = async () => {
+    const rid = result?.reservation_id;
+    if (!rid || plusApply.busy) return;
+    setPlusApply({ busy: true, result: null });
+    const res = await redeemPlusPerk({ p_reservation_id: rid });
+    if (!mountedRef.current) return;
+    setPlusApply({ busy: false, result: res });
+    if (res.ok) {
+      void exito();
+      queryClient.invalidateQueries({ queryKey: ['business_plus_report'] });
+    } else {
+      void hapticError();
+    }
+  };
 
   const startCamera = useCallback(async () => {
     if (startingRef.current || streamRef.current) return;
     setCameraError('');
     setResult(null);
+    setPlusCard(null);
+    setPlusApply({ busy: false, result: null });
     lastCodeRef.current = null;
 
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -262,9 +362,15 @@ export default function CheckinPage() {
       const { data, error } = await supabase.rpc('redeem_loyalty_card', { p_stamp_id: lastStampId });
       if (error) { setResult({ ok: false, error: error.message }); return; }
       const res = data as { ok: boolean; error?: string; reward?: string };
-      setResult(res.ok
-        ? { ok: true, user_name: result?.user_name, stamps: null }
-        : { ok: false, error: res.error });
+      if (plusCard) {
+        // Se canjeó desde la tarjeta Plus: queda la tarjeta, sin sellos.
+        if (res.ok) setPlusCard({ ...plusCard, stamps: null });
+        else { setPlusCard(null); setResult({ ok: false, error: res.error }); }
+      } else {
+        setResult(res.ok
+          ? { ok: true, user_name: result?.user_name, stamps: null, reservation_id: result?.reservation_id, plus: result?.plus }
+          : { ok: false, error: res.error });
+      }
       if (res.ok) void exito();
       setLastStampId(null);
     } finally {
@@ -288,11 +394,38 @@ export default function CheckinPage() {
         </button>
         <div>
           <h1 className="text-lg font-display font-bold">Validar reserva</h1>
-          <p className="text-xs text-muted">Escaneá el QR del cliente o cargá su código</p>
+          <p className="text-xs text-muted">Escaneá el QR de la reserva o de la tarjeta Plus</p>
         </div>
       </header>
 
       <div className="px-4 space-y-4">
+        {/* Tarjeta Plus aplicada */}
+        {plusCard?.ok && (
+          <div className="rounded-2xl p-4 border-2 border-amber-400 bg-amber-50 dark:bg-amber-500/15 dark:border-amber-500/60">
+            <div className="flex items-center gap-3">
+              {plusCard.avatar_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={plusCard.avatar_url} alt="" className="w-12 h-12 rounded-full object-cover ring-2 ring-amber-400 shrink-0" />
+              ) : (
+                <span className="w-12 h-12 rounded-full bg-amber-400 text-amber-950 flex items-center justify-center shrink-0" aria-hidden>
+                  <Star size={22} fill="currentColor" />
+                </span>
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-amber-900 dark:text-amber-100 break-words">⭐ Cliente Plus · {plusCard.user_name}</p>
+                <p className="text-xs text-amber-800 dark:text-amber-200">Beneficio Plus aplicado. Uno por día.</p>
+              </div>
+            </div>
+            <div className="mt-3 bg-surface rounded-xl p-3 border border-amber-200 dark:border-amber-500/30 text-center">
+              <p className="text-[0.65rem] text-faint uppercase tracking-wide">Corresponde</p>
+              <p className="text-xl font-black text-amber-600 dark:text-amber-400 mt-0.5 break-words">{plusCard.perk}</p>
+            </div>
+            {plusCard.stamps && (
+              <StampsBox stamps={plusCard.stamps} onRedeem={redeemReward} disabled={!lastStampId || redeeming} />
+            )}
+          </div>
+        )}
+
         {/* Resultado */}
         {result && (
           <div className={`rounded-2xl p-4 border ${result.ok ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
@@ -323,22 +456,24 @@ export default function CheckinPage() {
                   </div>
                 )}
                 {result.stamps && (
-                  <div className="mt-3 bg-surface rounded-xl p-3 border border-green-100">
-                    <p className="text-xs font-medium text-ink-soft">
-                      🎯 Sellos: {result.stamps.current}/{result.stamps.required}
+                  <StampsBox stamps={result.stamps} onRedeem={redeemReward} disabled={!lastStampId || redeeming} />
+                )}
+
+                {/* 030: el cliente es Plus */}
+                {result.plus && result.plus.perk && (
+                  <PlusReservationBox
+                    userName={result.user_name ?? 'El cliente'}
+                    perk={result.plus.perk}
+                    usedToday={!!result.plus.used_today}
+                    apply={plusApply}
+                    onApply={() => { void applyPlusFromReservation(); }}
+                  />
+                )}
+                {result.plus && !result.plus.perk && (
+                  <div className="mt-3 rounded-xl p-3 border border-amber-200 bg-amber-50 dark:bg-amber-500/15 dark:border-amber-500/30">
+                    <p className="text-xs text-amber-900 dark:text-amber-100">
+                      ⭐ Es cliente Plus. <Link href="/negocio/ajustes/#beneficio-plus" className="underline font-semibold">Cargá un beneficio Plus en Ajustes</Link> para atraer más clientes como este.
                     </p>
-                    <div className="w-full bg-subtle rounded-full h-1.5 mt-2">
-                      <div
-                        className="bg-brand-500 h-1.5 rounded-full transition-all"
-                        style={{ width: `${Math.min(100, (result.stamps.current / result.stamps.required) * 100)}%` }}
-                      />
-                    </div>
-                    {result.stamps.ready && (
-                      <button onClick={redeemReward} disabled={!lastStampId || redeeming}
-                        className="mt-3 w-full min-h-[44px] flex items-center justify-center gap-2 py-2 bg-yellow-400 text-yellow-900 rounded-xl text-xs font-bold disabled:opacity-50">
-                        <Gift size={14} /> Canjear: {result.stamps.reward}
-                      </button>
-                    )}
                   </div>
                 )}
               </>
@@ -384,7 +519,7 @@ export default function CheckinPage() {
             <p className="text-sm font-semibold">Código manual</p>
           </div>
           <p className="text-xs text-faint mb-3">
-            Si la cámara no anda, pedile al cliente los 8 caracteres que figuran debajo de su QR.
+            Si la cámara no anda, pedile al cliente los 8 caracteres que figuran debajo de su QR (de la reserva o de su tarjeta Plus).
           </p>
           <div className="flex items-center gap-2 mb-2">
             <label className="text-xs text-muted shrink-0">¿Cuántos vinieron?</label>
@@ -403,7 +538,7 @@ export default function CheckinPage() {
               value={manualCode}
               onChange={e => setManualCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
               placeholder="AB2C3D4E"
-              aria-label="Código de la reserva"
+              aria-label="Código de la reserva o de la tarjeta Plus"
               autoCapitalize="characters"
               autoCorrect="off"
               spellCheck={false}
@@ -419,6 +554,66 @@ export default function CheckinPage() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function StampsBox({ stamps, onRedeem, disabled }: { stamps: Stamps; onRedeem: () => void; disabled: boolean }) {
+  const dobles = (stamps.added ?? 1) > 1;
+  return (
+    <div className="mt-3 bg-surface rounded-xl p-3 border border-green-100 dark:border-line">
+      <p className="text-xs font-medium text-ink-soft">
+        🎯 Sellos: {stamps.current}/{stamps.required}
+        {dobles && <span className="ml-1.5 font-bold text-amber-600 dark:text-amber-400">· sellos dobles por Plus ⭐</span>}
+      </p>
+      <div className="w-full bg-subtle rounded-full h-1.5 mt-2">
+        <div
+          className="bg-brand-500 h-1.5 rounded-full transition-all"
+          style={{ width: `${Math.min(100, (stamps.current / stamps.required) * 100)}%` }}
+        />
+      </div>
+      {stamps.ready && (
+        <button onClick={onRedeem} disabled={disabled}
+          className="mt-3 w-full min-h-[44px] flex items-center justify-center gap-2 py-2 bg-yellow-400 text-yellow-900 rounded-xl text-xs font-bold disabled:opacity-50">
+          <Gift size={14} /> Canjear: {stamps.reward}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PlusReservationBox({
+  userName, perk, usedToday, apply, onApply,
+}: { userName: string; perk: string; usedToday: boolean; apply: PlusApply; onApply: () => void }) {
+  const res = apply.result;
+  // "Ya usó su beneficio Plus hoy" (o lo usó antes de esta reserva): no se
+  // puede volver a aplicar, el botón queda apagado.
+  const yaUsado = usedToday || (!!res && !res.ok && /ya usó/i.test(res.error ?? ''));
+  return (
+    <div className="mt-3 rounded-xl p-3 border-2 border-amber-400 bg-amber-50 dark:bg-amber-500/15 dark:border-amber-500/60">
+      <p className="text-sm font-bold text-amber-900 dark:text-amber-100 break-words">
+        ⭐ {userName} es Plus: le corresponde {perk}
+      </p>
+      {res?.ok ? (
+        <p className="mt-2 text-xs font-semibold text-green-700 dark:text-green-300">✅ Beneficio Plus aplicado</p>
+      ) : (
+        <>
+          {usedToday && !res && (
+            <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">Ya usó su beneficio Plus hoy en tu local.</p>
+          )}
+          {res && !res.ok && (
+            <p className="mt-1 text-xs font-medium text-red-700 dark:text-red-300 break-words">⚠️ {res.error}</p>
+          )}
+          <button
+            type="button"
+            onClick={onApply}
+            disabled={apply.busy || yaUsado}
+            className="mt-2 w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-amber-400 text-amber-950 text-sm font-bold disabled:opacity-50 active:scale-[0.98] transition"
+          >
+            <Star size={16} fill="currentColor" /> {apply.busy ? 'Aplicando…' : 'Aplicar beneficio Plus'}
+          </button>
+        </>
+      )}
     </div>
   );
 }

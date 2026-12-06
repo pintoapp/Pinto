@@ -25,6 +25,8 @@ import { useFollow, rutaActual, type FeedPost, type BusinessProfileInfo } from '
 import { ReservaSheet } from '@/components/pedidos/ReservaSheet';
 import { PedidoSheet } from '@/components/pedidos/PedidoSheet';
 import { Stepper } from '@/components/pedidos/piezas';
+import { BeneficioPlus } from '@/components/plus/BeneficioPlus';
+import { TarjetaPlusSheet } from '@/components/plus/TarjetaPlus';
 
 /**
  * Página pública de un negocio: /local?id=<uuid> (o ?slug=<slug>).
@@ -72,7 +74,7 @@ function LocalInner() {
   const slugParam = params.get('slug');
   const productoParam = params.get('producto');
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, profile, loading: authLoading } = useAuth();
 
   // ── Negocio ──
   // Se resuelve por id o por slug: los links viejos de la app (y los que ya
@@ -218,6 +220,7 @@ function LocalInner() {
   const [postAbierto, setPostAbierto] = useState<string | null>(null);
   const [reservaAbierta, setReservaAbierta] = useState(false);
   const [pedidoAbierto, setPedidoAbierto] = useState(false);
+  const [tarjetaAbierta, setTarjetaAbierta] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -300,6 +303,7 @@ function LocalInner() {
     : business.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(business.address)}` : null;
   const postAbiertoData = postAbierto ? posts.find(p => p.id === postAbierto) : null;
   const mostrarBarra = aceptaPedidos && pedido.count > 0;
+  const esPlus = !!profile?.is_verified;
 
   return (
     <div className={`max-w-lg mx-auto ${mostrarBarra ? 'pb-28' : 'pb-8'}`}>
@@ -348,6 +352,22 @@ function LocalInner() {
             <p className="text-sm text-ink-soft mt-2 leading-relaxed whitespace-pre-line">{business.description}</p>
           )}
         </div>
+
+        {/* Beneficio Plus (030): para quien no es Plus lleva a /plus; el Plus
+            abre su tarjeta para mostrarla en el mostrador. */}
+        {business.plus_perk && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <BeneficioPlus perk={business.plus_perk} esPlus={esPlus} className="max-w-full" />
+            {esPlus && user?.id !== business.owner_user_id && (
+              <button
+                onClick={() => { void tap(); setTarjetaAbierta(true); }}
+                className="min-h-[32px] px-3 rounded-full bg-amber-400 text-amber-950 text-xs font-bold shadow-sm shadow-amber-500/30 active:scale-[0.98] transition"
+              >
+                Mostrar mi tarjeta Plus
+              </button>
+            )}
+          </div>
+        )}
 
         {!perfil.is_public && (
           <div className="mt-3 flex items-start gap-2 rounded-xl bg-subtle p-3 text-xs text-muted">
@@ -620,6 +640,11 @@ function LocalInner() {
           horarios={hours}
           pedido={pedido}
         />
+      )}
+
+      {/* ── Hoja: tarjeta Plus ── */}
+      {esPlus && business.plus_perk && (
+        <TarjetaPlusSheet open={tarjetaAbierta} onClose={() => setTarjetaAbierta(false)} />
       )}
 
       {/* ── Hoja: publicación ── */}

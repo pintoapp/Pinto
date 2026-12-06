@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, Check, ChefHat, MessageCircle, PackageCheck, ShoppingBag, UserCheck, UserX, Users, X } from 'lucide-react';
+import { CalendarDays, Check, ChefHat, MessageCircle, PackageCheck, ShoppingBag, Star, UserCheck, UserX, Users, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { sbList } from '@/lib/sb';
 import { useMyBusiness } from '@/lib/business';
@@ -13,6 +13,7 @@ import {
   REQUESTS_KEY, cuandoCorto, primerNombre,
   type BusinessPedidosCols, type BusinessRequest, type RequestStatus,
 } from '@/lib/negocioPedidos';
+import { perkDe, redeemPlusPerk, type BusinessPlusCols, type PlusRedeemResult } from '@/lib/negocioPlus';
 import { SkeletonLista } from '@/components/shared/Skeleton';
 import { Banner, BottomSheet, BusinessGate, ConfirmSheet, PageHeader, errMsg, haceCuanto } from '@/components/business/kit';
 
@@ -32,7 +33,27 @@ import { Banner, BottomSheet, BusinessGate, ConfirmSheet, PageHeader, errMsg, ha
  * Llegan por Realtime (business_requests está en la publicación desde 028)
  * y, por si el socket se cae —pasa con la pantalla apagada—, se consulta
  * cada 30 s. Lo que llegue primero gana.
+ *
+ * Clientes Pintó Plus (030): sus pedidos y reservas van primero en cada
+ * grupo, con una etiqueta dorada, y una vez entregados (dentro de las 12 h)
+ * se les puede aplicar el beneficio Plus del local desde acá.
  */
+
+/** Plus primero; el resto queda en el orden que traía. */
+function plusPrimero(list: BusinessRequest[]): BusinessRequest[] {
+  return list
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => Number(!!b.r.is_plus) - Number(!!a.r.is_plus) || a.i - b.i)
+    .map((x) => x.r);
+}
+
+const DOCE_HORAS = 12 * 3_600_000;
+
+/** Se le puede aplicar el beneficio Plus: Plus, entregado/vino, hace menos de 12 h. */
+function plusAplicable(r: BusinessRequest): boolean {
+  return !!r.is_plus && r.status === 'completed' && !!r.completed_at
+    && Date.now() - new Date(r.completed_at).getTime() < DOCE_HORAS;
+}
 
 const SELECT = '*, customer:profiles!user_id(full_name, avatar_url)';
 const ABIERTOS: RequestStatus[] = ['pending', 'accepted', 'ready'];
@@ -105,15 +126,44 @@ export default function PedidosNegocioPage() {
   }, []);
 
   const active = useMemo(() => activeQ.data ?? [], [activeQ.data]);
-  const nuevos = useMemo(() => active.filter((r) => r.status === 'pending'), [active]);
+  const nuevos = useMemo(() => plusPrimero(active.filter((r) => r.status === 'pending')), [active]);
   // En curso: primero lo que tiene hora más cerca. Un pedido "cuanto antes"
   // va por su hora de llegada.
   const enCurso = useMemo(
-    () => active
+    () => plusPrimero(active
       .filter((r) => r.status === 'accepted' || r.status === 'ready')
-      .sort((a, b) => new Date(a.for_at ?? a.created_at).getTime() - new Date(b.for_at ?? b.created_at).getTime()),
+      .sort((a, b) => new Date(a.for_at ?? a.created_at).getTime() - new Date(b.for_at ?? b.created_at).getTime())),
     [active],
   );
+
+  // Beneficio Plus (030). El resultado se guarda por pedido: si se aplica
+  // desde el aviso de arriba, el historial ya lo muestra aplicado.
+  const tienePerk = !!perkDe(business as (typeof business & BusinessPlusCols) | null);
+  const [plusRes, setPlusRes] = useState<Record<string, PlusRedeemResult>>({});
+  const [plusBusy, setPlusBusy] = useState<string | null>(null);
+  // El último Plus que se marcó entregado: se ofrece el beneficio arriba,
+  // porque la tarjeta se va de "En curso" en el acto.
+  const [plusEntregado, setPlusEntregado] = useState<BusinessRequest | null>(null);
+
+  const aplicarPlus = async (req: BusinessRequest) => {
+    if (plusBusy) return;
+    void tap();
+    setPlusBusy(req.id);
+    const res = await redeemPlusPerk({ p_request_id: req.id });
+    setPlusBusy(null);
+    setPlusRes((m) => ({ ...m, [req.id]: res }));
+    if (res.ok) {
+      void exito();
+      void queryClient.invalidateQueries({ queryKey: ['business_plus_report'] });
+    } else {
+      void hapticError();
+    }
+  };
+
+  const plusBoton = (r: BusinessRequest) =>
+    tienePerk && plusAplicable(r) ? (
+      <PlusPerkButton res={plusRes[r.id]} busy={plusBusy === r.id} disabled={!!plusBusy} onApply={() => { void aplicarPlus(r); }} />
+    ) : undefined;
 
   const recien = useRecienLlegados(nuevos, activeQ.isSuccess);
 
@@ -135,8 +185,11 @@ export default function PedidosNegocioPage() {
         (old ?? []).flatMap((r) => (r.id !== req.id ? [r] : ABIERTOS.includes(to) ? [{ ...r, status: to }] : [])));
       return { prev };
     },
-    onSuccess: (_d, { to }) => {
+    onSuccess: (_d, { req, to }) => {
       if (to === 'accepted' || to === 'completed') void exito();
+      if (to === 'completed' && req.is_plus) {
+        setPlusEntregado({ ...req, status: 'completed', completed_at: new Date().toISOString() });
+      }
       setRechazar(null);
       setNoVino(null);
     },
@@ -172,6 +225,28 @@ export default function PedidosNegocioPage() {
       >
         <div className="px-4 space-y-5">
           {actionError && <Banner tone="error" onClose={() => setActionError('')}>{actionError}</Banner>}
+
+          {plusEntregado && tienePerk && (
+            <div className="rounded-3xl border-2 border-amber-400 bg-amber-50 dark:bg-amber-500/15 dark:border-amber-500/60 p-4">
+              <div className="flex items-start gap-2">
+                <p className="flex-1 text-sm font-bold text-amber-900 dark:text-amber-100">
+                  ⭐ {primerNombre(plusEntregado.customer?.full_name)} es Plus: le corresponde {perkDe(business as (typeof business & BusinessPlusCols) | null)?.perk}
+                </p>
+                <button type="button" onClick={() => setPlusEntregado(null)} aria-label="Cerrar aviso"
+                  className="-m-2 min-w-[44px] min-h-[44px] flex items-center justify-center text-amber-800 dark:text-amber-200 opacity-70">
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="mt-2">
+                <PlusPerkButton
+                  res={plusRes[plusEntregado.id]}
+                  busy={plusBusy === plusEntregado.id}
+                  disabled={!!plusBusy}
+                  onApply={() => { void aplicarPlus(plusEntregado); }}
+                />
+              </div>
+            </div>
+          )}
 
           {business && nada && (
             <Banner tone="warn" title="No estás recibiendo pedidos ni reservas">
@@ -249,7 +324,7 @@ export default function PedidosNegocioPage() {
                 ) : (historyQ.data ?? []).length === 0 ? (
                   <Vacio icon="🗂️" titulo="Todavía no hay historial" texto="Lo que se entrega, se rechaza o se cancela queda guardado acá." />
                 ) : (
-                  (historyQ.data ?? []).map((r) => <RequestCard key={r.id} req={r} compacta />)
+                  (historyQ.data ?? []).map((r) => <RequestCard key={r.id} req={r} compacta plusAccion={plusBoton(r)} />)
                 )}
               </Seccion>
             )}
@@ -397,9 +472,48 @@ function Avatar({ url, nombre }: { url: string | null | undefined; nombre: strin
   );
 }
 
+function PlusPerkButton({
+  res, busy, disabled, onApply,
+}: { res: PlusRedeemResult | undefined; busy: boolean; disabled: boolean; onApply: () => void }) {
+  if (res?.ok) {
+    return (
+      <p className="text-xs font-semibold text-green-700 dark:text-green-300">
+        ✅ Beneficio Plus aplicado{res.perk ? `: ${res.perk}` : ''}
+      </p>
+    );
+  }
+  // "Ya usó su beneficio Plus hoy": se muestra y el botón queda apagado.
+  const yaUsado = !!res && /ya usó/i.test(res.error ?? '');
+  return (
+    <div className="space-y-1.5">
+      {res && !res.ok && (
+        <p className="text-xs font-medium text-red-700 dark:text-red-300 break-words">⚠️ {res.error}</p>
+      )}
+      {!yaUsado && (
+        <button
+          type="button"
+          onClick={onApply}
+          disabled={disabled}
+          className="w-full min-h-[44px] rounded-xl bg-amber-400 text-amber-950 text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 active:scale-[0.98] transition"
+        >
+          <Star size={16} fill="currentColor" /> {busy ? 'Aplicando…' : 'Aplicar beneficio Plus'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function PlusChip() {
+  return (
+    <span className="shrink-0 inline-flex items-center gap-0.5 text-[0.6rem] font-bold px-1.5 py-0.5 rounded-full bg-amber-400 text-amber-950">
+      ⭐ Plus
+    </span>
+  );
+}
+
 function RequestCard({
-  req: r, acciones, busy, recien, compacta,
-}: { req: BusinessRequest; acciones?: ReactNode; busy?: boolean; recien?: boolean; compacta?: boolean }) {
+  req: r, acciones, busy, recien, compacta, plusAccion,
+}: { req: BusinessRequest; acciones?: ReactNode; busy?: boolean; recien?: boolean; compacta?: boolean; plusAccion?: ReactNode }) {
   const nombre = primerNombre(r.customer?.full_name);
   const estado = ESTADO[r.status];
   const esReserva = r.kind === 'booking';
@@ -418,6 +532,7 @@ function RequestCard({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <p className="font-bold text-ink truncate">{nombre}</p>
+              {r.is_plus && <PlusChip />}
               {recien && <span className="text-[0.6rem] font-bold px-1.5 py-0.5 rounded-full bg-brand-500 text-white">RECIÉN</span>}
             </div>
             <p className="text-xs text-muted flex items-center gap-1">
@@ -472,6 +587,7 @@ function RequestCard({
         {r.reply && !compacta && (
           <p className="mt-2 text-xs text-muted break-words">Le contestaste: “{r.reply}”</p>
         )}
+        {plusAccion && <div className="mt-3">{plusAccion}</div>}
       </div>
 
       {!compacta && (
