@@ -2,26 +2,20 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, MapPin, Crosshair, X, Loader2 } from 'lucide-react';
+import { ArrowLeft, MapPin, X, Loader2 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useUserLocation } from '@/lib/geolocation';
-import type L from 'leaflet';
+import { MapaUbicacion, type Pin } from '@/components/negocio/MapaUbicacion';
 import { sb } from '@/lib/sb';
 import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
 import { moderateAll } from '@/lib/moderation';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { exito, error as hapticError } from '@/lib/haptics';
 
-// Catamarca center
-const DEFAULT_LAT = -28.4696;
-const DEFAULT_LNG = -65.7852;
-
 export default function NuevoNegocioPage() {
   const router = useRouter();
   const { user, refreshProfile } = useAuth();
-  const { location: userLocation, loading: locating, requestLocation } = useUserLocation();
   const { business: existing, isLoading: loadingExisting } = useMyBusiness();
   const queryClient = useQueryClient();
   const [loading, setLoading] = useState(false);
@@ -31,14 +25,9 @@ export default function NuevoNegocioPage() {
     category_id: '',
   });
 
-  // Map state
-  const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
+  // Ubicación (la marca MapaUbicacion)
+  const [pin, setPin] = useState<Pin | null>(null);
   const [address, setAddress] = useState('');
-  const [showMap, setShowMap] = useState(false);
-  const mapContainerRef = useRef<HTMLDivElement>(null);
-  const mapInstanceRef = useRef<L.Map | null>(null);
-  const markerRef = useRef<L.Marker | null>(null);
-  const leafletRef = useRef<typeof L | null>(null);
 
   const { data: categories } = useQuery({
     queryKey: ['business_categories'],
@@ -47,146 +36,6 @@ export default function NuevoNegocioPage() {
       return data ?? [];
     },
   });
-
-  // Reverse geocode
-  //
-  // Cada toque en el mapa dispara una consulta a Nominatim. Si el dueño
-  // tocaba dos veces seguidas, la respuesta del primer toque podía llegar
-  // después y pisar la dirección del segundo. Ahora solo se acepta la
-  // respuesta de la última consulta. Y una respuesta 4xx/5xx (Nominatim
-  // limita a 1 por segundo) ya no se toma como dirección válida.
-  const geocodeSeq = useRef(0);
-  const reverseGeocode = useCallback(async (lat: number, lng: number) => {
-    const seq = ++geocodeSeq.current;
-    const fallback = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&addressdetails=1&accept-language=es`,
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (seq !== geocodeSeq.current) return;
-      if (data?.address) {
-        const a = data.address;
-        const parts = [];
-        if (a.road) parts.push(a.road + (a.house_number ? ' ' + a.house_number : ''));
-        if (a.suburb || a.neighbourhood) parts.push(a.suburb || a.neighbourhood);
-        if (a.city || a.town || a.village) parts.push(a.city || a.town || a.village);
-        setAddress(parts.length > 0
-          ? parts.join(', ')
-          : (data.display_name ? String(data.display_name).split(',').slice(0, 3).join(', ') : fallback));
-      } else {
-        setAddress(fallback);
-      }
-    } catch {
-      if (seq === geocodeSeq.current) setAddress(fallback);
-    }
-  }, []);
-
-  const pinIconFor = (leaflet: typeof L) => leaflet.divIcon({
-    className: 'custom-pin',
-    html: `<div style="
-      width: 32px; height: 32px;
-      background: #6C5CE7;
-      border-radius: 50% 50% 50% 0;
-      transform: rotate(-45deg);
-      border: 3px solid white;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-      display: flex; align-items: center; justify-content: center;
-    "><div style="transform: rotate(45deg); color: white; font-size: 14px;">📍</div></div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 32],
-  });
-
-  // Coloca (o mueve) el pin. Lo usan el toque en el mapa y "Usar mi ubicación".
-  const placePin = useCallback((lat: number, lng: number) => {
-    setPin({ lat, lng });
-    void reverseGeocode(lat, lng);
-    const map = mapInstanceRef.current;
-    const leaflet = leafletRef.current;
-    if (!map || !leaflet) return;
-    if (markerRef.current) markerRef.current.setLatLng([lat, lng]);
-    else markerRef.current = leaflet.marker([lat, lng], { icon: pinIconFor(leaflet) }).addTo(map);
-  }, [reverseGeocode]);
-
-  // La ubicación llega cuando llega (o nunca). El mapa la lee de un ref
-  // para no depender de ella: antes el efecto tenía `userLocation` en las
-  // dependencias y, cuando el GPS respondía, el mapa se destruía y se
-  // volvía a crear — se perdía el pin y Leaflet tiraba "Map container is
-  // already initialized".
-  const userLocationRef = useRef(userLocation);
-  useEffect(() => {
-    userLocationRef.current = userLocation;
-    // Si el mapa ya está abierto y todavía no hay pin, se centra ahí.
-    if (userLocation && mapInstanceRef.current && !markerRef.current) {
-      mapInstanceRef.current.setView([userLocation.lat, userLocation.lng], 15);
-    }
-  }, [userLocation]);
-
-  const placePinRef = useRef(placePin);
-  placePinRef.current = placePin;
-
-  // Initialize Leaflet map (una sola vez por apertura)
-  useEffect(() => {
-    if (!showMap || !mapContainerRef.current || mapInstanceRef.current) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const initMap = async () => {
-      const leaflet = await import('leaflet');
-      // El import es asíncrono: si en el medio se desmontó la pantalla (o
-      // React corrió el efecto dos veces), no hay que crear nada.
-      if (cancelled || !mapContainerRef.current || mapInstanceRef.current) return;
-      leafletRef.current = leaflet.default;
-
-      // El CSS de Leaflet ya viene empaquetado desde globals.css
-      // (@import "leaflet/dist/leaflet.css"). Antes se inyectaba además un
-      // <link> a unpkg.com: sin internet el mapa quedaba sin estilos y era
-      // una dependencia de CDN dentro de un APK.
-
-      const loc = userLocationRef.current;
-      const map = leaflet.default.map(mapContainerRef.current, {
-        center: [loc?.lat ?? DEFAULT_LAT, loc?.lng ?? DEFAULT_LNG],
-        zoom: 15,
-        zoomControl: true,
-        attributionControl: false,
-      });
-
-      leaflet.default.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
-      }).addTo(map);
-
-      mapInstanceRef.current = map;
-
-      // Click to place pin
-      map.on('click', (e: L.LeafletMouseEvent) => placePinRef.current(e.latlng.lat, e.latlng.lng));
-
-      // Fix leaflet size issue
-      timer = setTimeout(() => mapInstanceRef.current?.invalidateSize(), 300);
-    };
-
-    void initMap();
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-        markerRef.current = null;
-      }
-    };
-  }, [showMap]);
-
-  // Center on user location
-  const useMyLocation = useCallback(() => {
-    if (!userLocation) {
-      void requestLocation();
-      return;
-    }
-    mapInstanceRef.current?.setView([userLocation.lat, userLocation.lng], 16);
-    placePin(userLocation.lat, userLocation.lng);
-  }, [userLocation, placePin, requestLocation]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -319,32 +168,12 @@ export default function NuevoNegocioPage() {
             <MapPin size={14} className="inline mr-1" /> Ubicación
           </label>
 
-          {!showMap ? (
-            <button type="button" onClick={() => setShowMap(true)}
-              className="w-full py-4 border-2 border-dashed border-line-strong rounded-xl text-center text-sm text-muted hover:border-brand-300 hover:text-brand-500 transition">
-              <MapPin size={20} className="mx-auto mb-1" />
-              Tocá para abrir el mapa y marcar tu ubicación
-            </button>
-          ) : (
-            <div className="space-y-2">
-              <div ref={mapContainerRef} className="w-full h-64 rounded-xl overflow-hidden border border-line-strong z-0" />
-
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={useMyLocation} disabled={locating}
-                  className="flex items-center gap-1.5 min-h-[44px] text-xs font-medium text-brand-500 bg-brand-50 px-3 py-2 rounded-lg hover:bg-brand-100 transition disabled:opacity-60">
-                  {locating ? <Loader2 size={14} className="animate-spin" /> : <Crosshair size={14} />} Usar mi ubicación
-                </button>
-
-                {!pin && <p className="text-xs text-faint italic">👆 Tocá el mapa para marcar</p>}
-              </div>
-
-              {address && (
-                <div className="bg-green-50 border border-green-100 rounded-xl px-3 py-2">
-                  <p className="text-xs text-green-700 font-medium flex items-center gap-1">
-                    <MapPin size={12} /> {address}
-                  </p>
-                </div>
-              )}
+          <MapaUbicacion onChange={(p, a) => { setPin(p); setAddress(a); }} />
+          {address && (
+            <div className="mt-2 bg-green-50 border border-green-100 rounded-xl px-3 py-2">
+              <p className="text-xs text-green-700 font-medium flex items-center gap-1">
+                <MapPin size={12} /> {address}
+              </p>
             </div>
           )}
         </div>

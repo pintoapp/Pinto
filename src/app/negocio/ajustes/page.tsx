@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import Link from 'next/link';
-import { CalendarDays, Camera, Copy, Download, MessageSquareReply, Share2, ShoppingBag, Star, Store } from 'lucide-react';
+import { CalendarDays, Camera, Copy, Download, MapPin, MessageSquareReply, Share2, ShoppingBag, Star, Store } from 'lucide-react';
+import { MapaUbicacion, type Pin } from '@/components/negocio/MapaUbicacion';
 import { supabase } from '@/lib/supabase';
 import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
 import { moderateContent } from '@/lib/moderation';
@@ -73,6 +74,7 @@ export default function AjustesPage() {
         {business && (
           <div className="px-4 space-y-4">
             <LogoCard business={business} />
+            <UbicacionCard business={business} />
             <PedidosReservasCard business={business} />
             <BeneficioPlusCard business={business} />
             <AutoReplyCard business={business} />
@@ -81,6 +83,73 @@ export default function AjustesPage() {
         )}
       </BusinessGate>
     </div>
+  );
+}
+
+// ------------------------------------------------------------
+// Ubicación: antes solo se marcaba al crear el negocio y no había forma de
+// corregirla. Es lo que usa el mapa de "Cerca" y la ficha del local.
+// ------------------------------------------------------------
+
+function UbicacionCard({ business }: { business: BusinessWithSettings }) {
+  const queryClient = useQueryClient();
+  const guardado: Pin | null = business.latitude != null && business.longitude != null
+    ? { lat: Number(business.latitude), lng: Number(business.longitude) } : null;
+  const [pin, setPin] = useState<Pin | null>(guardado);
+  const [address, setAddress] = useState(business.address ?? '');
+  const [msg, setMsg] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  const dirty = (pin?.lat ?? null) !== (guardado?.lat ?? null)
+    || (pin?.lng ?? null) !== (guardado?.lng ?? null)
+    || address.trim() !== (business.address ?? '');
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const a = address.trim();
+      if (a.length > 200) throw new Error('La dirección es muy larga (máximo 200 caracteres)');
+      const mod = moderateContent(a);
+      if (!mod.ok) throw new Error(mod.reason);
+      const { error } = await supabase.from('businesses')
+        .update({ latitude: pin?.lat ?? null, longitude: pin?.lng ?? null, address: a || null })
+        .eq('id', business.id);
+      if (error) throw error;
+    },
+    onMutate: () => setMsg(null),
+    onSuccess: () => {
+      void exito();
+      setMsg({ tone: 'ok', text: 'Listo: tu local ya aparece ahí en el mapa' });
+      void queryClient.invalidateQueries({ queryKey: MY_BUSINESS_KEY });
+    },
+    onError: (e) => {
+      void hapticError();
+      setMsg({ tone: 'error', text: errMsg(e, 'No se pudo guardar la ubicación') });
+    },
+  });
+
+  return (
+    <section id="ubicacion" className="rounded-3xl border border-line bg-surface p-4 shadow-sm scroll-mt-20">
+      <div className="flex items-center gap-2">
+        <MapPin size={18} className="text-brand-500" aria-hidden />
+        <h2 className="font-display font-bold text-ink">Ubicación</h2>
+      </div>
+      <p className="mt-1 text-xs text-muted">
+        {guardado ? 'Así te encuentran en el mapa y en "Cerca". Si está mal, marcala de nuevo.' : 'Todavía no marcaste dónde está tu local: sin esto no aparecés en el mapa ni en "Cerca".'}
+      </p>
+      <div className="mt-3">
+        <MapaUbicacion initialPin={guardado} onChange={(p, a) => { setPin(p); setAddress(a); setMsg(null); }} />
+      </div>
+      <label className="mt-3 block text-xs font-medium text-ink-soft" htmlFor="direccion">Dirección (la ven los clientes)</label>
+      <input id="direccion" value={address} maxLength={200} onChange={(e) => { setAddress(e.target.value); setMsg(null); }}
+        placeholder="Rivadavia 500, Centro"
+        className="mt-1 w-full min-h-[44px] rounded-xl border border-line-strong bg-surface px-3 text-sm text-ink" />
+      {dirty && (
+        <button type="button" onClick={() => save.mutate()} disabled={save.isPending}
+          className="mt-3 w-full min-h-[44px] rounded-xl bg-brand-500 text-white text-sm font-semibold disabled:opacity-60">
+          {save.isPending ? 'Guardando…' : 'Guardar ubicación'}
+        </button>
+      )}
+      {msg && <div className="mt-3"><Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner></div>}
+    </section>
   );
 }
 
