@@ -4,8 +4,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import Link from 'next/link';
-import { CalendarDays, Camera, Copy, Download, MapPin, MessageSquareReply, Share2, ShoppingBag, Star, Store } from 'lucide-react';
+import { CalendarDays, Camera, Copy, Download, LogOut, MapPin, MessageSquareReply, Share2, ShoppingBag, Star, Store } from 'lucide-react';
 import { MapaUbicacion, type Pin } from '@/components/negocio/MapaUbicacion';
+import { useRouter } from 'next/navigation';
+import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
 import { moderateContent } from '@/lib/moderation';
@@ -79,6 +81,7 @@ export default function AjustesPage() {
             <BeneficioPlusCard business={business} />
             <AutoReplyCard business={business} />
             <ShareCard business={business} />
+            <CuentaCard />
           </div>
         )}
       </BusinessGate>
@@ -149,6 +152,31 @@ function UbicacionCard({ business }: { business: BusinessWithSettings }) {
         </button>
       )}
       {msg && <div className="mt-3"><Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner></div>}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------
+// Cuenta: la barra del negocio no tiene "Perfil", así que cerrar sesión
+// tiene que estar acá también.
+// ------------------------------------------------------------
+
+function CuentaCard() {
+  const { user, signOut } = useAuth();
+  const router = useRouter();
+  const [saliendo, setSaliendo] = useState(false);
+  return (
+    <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
+      <h2 className="font-display font-bold text-ink">Tu cuenta</h2>
+      {user?.email && <p className="mt-1 text-xs text-muted">Entraste como {user.email}</p>}
+      <button type="button" disabled={saliendo}
+        onClick={async () => { setSaliendo(true); try { await signOut(); router.replace('/'); } finally { setSaliendo(false); } }}
+        className="mt-3 w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl border border-line-strong text-sm font-semibold text-ink-soft disabled:opacity-60">
+        <LogOut size={16} aria-hidden /> {saliendo ? 'Cerrando sesión…' : 'Cerrar sesión'}
+      </button>
+      <Link href="/perfil/eliminar" className="mt-2 flex min-h-[44px] items-center justify-center text-xs text-faint underline">
+        Eliminar mi cuenta
+      </Link>
     </section>
   );
 }

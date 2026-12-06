@@ -2,7 +2,7 @@
 
 import { supabase } from '@/lib/supabase';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle, XCircle } from 'lucide-react';
+import { CheckCircle, XCircle, UserCircle } from 'lucide-react';
 import Link from 'next/link';
 import { parseMoney, formatMoney } from '@/lib/money';
 import { useMemo, useState } from 'react';
@@ -183,9 +183,17 @@ export default function NegocioDashboard() {
   return (
     <div className="max-w-lg mx-auto pb-20">
       {/* Header */}
-      <header className="px-4 pt-6 pb-2">
-        <p className="text-sm text-faint">{(business.category as any)?.icon} {(business.category as any)?.name}</p>
-        <h1 className="text-xl font-display font-bold">{business.name} ✨</h1>
+      <header className="px-4 pt-6 pb-2 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-faint">{(business.category as any)?.icon} {(business.category as any)?.name}</p>
+          <h1 className="text-xl font-display font-bold">{business.name} ✨</h1>
+        </div>
+        {/* La barra de abajo del negocio no tiene "Perfil": sin esto no había
+            cómo llegar a la cuenta ni a "Cerrar sesión". */}
+        <Link href="/perfil" aria-label="Mi cuenta"
+          className="-mr-2 shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full text-muted hover:text-ink">
+          <UserCircle size={26} aria-hidden />
+        </Link>
       </header>
 
       {/*
