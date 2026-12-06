@@ -4,13 +4,15 @@
  *
  * Contrato con la base (031): `media_type` ('image' | 'video') en
  * business_posts y plan_photos; los buckets business-media y plan-photos
- * aceptan JPEG/PNG/WebP y MP4/WebM/QuickTime hasta 30 MB.
+ * aceptan JPEG/PNG/WebP y MP4/WebM/QuickTime. Desde la 034 el tope es de
+ * 10 MB y todo video vence a las 24 h (`expires_at`) y se borra con su
+ * archivo: la app lo comprime antes de subir (comprimirVideo.ts).
  */
 
 export type MediaKind = 'image' | 'video';
 
-/** Tope del bucket (031): 30 MB. */
-export const VIDEO_MAX_MB = 30;
+/** Tope del bucket (034): 10 MB. */
+export const VIDEO_MAX_MB = 10;
 export const VIDEO_MAX_BYTES = VIDEO_MAX_MB * 1024 * 1024;
 
 /** Lo que aceptan los buckets de video. Cualquier otra cosa la rechaza Storage. */
@@ -108,10 +110,20 @@ export function duracionVideo(file: Blob, timeoutMs = 8000): Promise<number> {
 export async function validarVideo(
   file: File,
   maxSegundos: number,
-  { chequearDuracion = true }: { chequearDuracion?: boolean } = {},
+  {
+    chequearDuracion = true,
+    chequearFormato = true,
+    chequearPeso = true,
+  }: {
+    chequearDuracion?: boolean;
+    /** false antes de comprimir: el video recomprimido sale en MP4/WebM. */
+    chequearFormato?: boolean;
+    /** false antes de comprimir: el tope se mira sobre el comprimido. */
+    chequearPeso?: boolean;
+  } = {},
 ): Promise<string | null> {
-  if (!formatoVideo(file)) return 'Ese formato de video no se puede subir. Probá con uno MP4.';
-  if (file.size > VIDEO_MAX_BYTES) return `El video puede pesar hasta ${VIDEO_MAX_MB} MB`;
+  if (chequearFormato && !formatoVideo(file)) return 'Ese formato de video no se puede subir. Probá con uno MP4.';
+  if (chequearPeso && file.size > VIDEO_MAX_BYTES) return `El video puede pesar hasta ${VIDEO_MAX_MB} MB`;
   if (!chequearDuracion) return null;
   try {
     const d = await duracionVideo(file);
@@ -135,4 +147,47 @@ export function pesoLegible(bytes: number): string {
  */
 export function urlMiniatura(url: string): string {
   return url.includes('#') ? url : `${url}#t=0.1`;
+}
+
+// ------------------------------------------------------------
+// Videos de 24 h (034)
+// ------------------------------------------------------------
+
+/** Cuánto vive un video desde que se sube (034). */
+export const VIDEO_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Momento (ms) en que vence un video: `expires_at`, y si no vino (filas
+ * viejas o una consulta que no lo trae) `created_at` + 24 h. null si no
+ * hay con qué calcularlo.
+ */
+export function venceVideo(expiresAt?: string | null, createdAt?: string | null): number | null {
+  const e = expiresAt ? new Date(expiresAt).getTime() : NaN;
+  if (Number.isFinite(e)) return e;
+  const c = createdAt ? new Date(createdAt).getTime() : NaN;
+  return Number.isFinite(c) ? c + VIDEO_TTL_MS : null;
+}
+
+/**
+ * ¿Ya venció? Solo los videos vencen: una foto nunca. Se usa para esconder
+ * del lado del cliente lo que el barrido de la base (cada 15 min) todavía
+ * no borró, así nada apunta a un archivo que ya no está.
+ */
+export function videoVencido(
+  item: { media_type?: string | null; expires_at?: string | null; created_at?: string | null },
+  url: string | null | undefined,
+  ahora = Date.now(),
+): boolean {
+  if (!esVideo(item.media_type, url)) return false;
+  const v = venceVideo(item.expires_at, item.created_at);
+  return v != null && v <= ahora;
+}
+
+/** "18 h", "45 min": lo que le queda a un video. '' si ya venció. */
+export function tiempoRestante(venceMs: number, ahora = Date.now()): string {
+  const ms = venceMs - ahora;
+  if (ms <= 0) return '';
+  const min = Math.ceil(ms / 60_000);
+  if (min < 60) return `${min} min`;
+  return `${Math.ceil(ms / 3_600_000)} h`;
 }

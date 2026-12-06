@@ -4,9 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Camera, Check, Images, RotateCcw, SwitchCamera, X } from 'lucide-react';
 import {
-  VIDEO_MAX_BYTES, VIDEO_MAX_MB, kindDeArchivo, tipoBase, validarVideo,
+  VIDEO_MAX_BYTES, VIDEO_MAX_MB, kindDeArchivo, validarVideo,
   type MediaKind,
 } from './media';
+import {
+  AUDIO_BPS, CompresionCancelada, FPS, MAX_LADO_CORTO, MAX_LADO_LARGO, VIDEO_BPS,
+  elegirMimeVideo, extDeTipo, prepararVideo, puedeComprimir, tipoGrabado,
+} from './comprimirVideo';
 
 type Facing = 'user' | 'environment';
 
@@ -26,30 +30,15 @@ export interface CamaraCapturaProps {
 
 /** Más que esto apretado es "mantener" (video), menos es "tocar" (foto). */
 const HOLD_MS = 280;
-/** Orden de preferencia: MP4 lo reproducen todos (iPhone incluido). */
-const MIMES = [
-  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-  'video/mp4',
-  'video/webm;codecs=vp9,opus',
-  'video/webm',
-];
 const RADIO = 38;
 const CIRC = 2 * Math.PI * RADIO;
-
-function elegirMime(): string {
-  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
-  return MIMES.find((m) => { try { return MediaRecorder.isTypeSupported(m); } catch { return false; } }) ?? '';
-}
-
-function extDe(tipo: string): string {
-  return tipo === 'video/webm' ? 'webm' : tipo === 'video/quicktime' ? 'mov' : 'mp4';
-}
 
 function mmss(s: number): string {
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 }
 
-type Vista = { file: File; kind: MediaKind; url: string };
+/** `camara`: lo grabó esta pantalla (ya sale a 720p y ~1 Mbps). */
+type Vista = { file: File; kind: MediaKind; url: string; origen: 'camara' | 'archivo' };
 
 /**
  * Cámara a pantalla completa, como la de Instagram.
@@ -84,6 +73,9 @@ export function CamaraCaptura({
   const [aviso, setAviso] = useState('');
   const [revisando, setRevisando] = useState(false);
   const [puedeGrabar, setPuedeGrabar] = useState(false);
+  /** Progreso (0..1) de la compresión del video elegido; null = no comprime. */
+  const [comprimiendo, setComprimiendo] = useState<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const cerrarRef = useRef<HTMLButtonElement>(null);
@@ -134,11 +126,20 @@ export function CamaraCaptura({
       return;
     }
     setEstado((e) => (e === 'live' ? 'live' : 'iniciando'));
-    const video: MediaTrackConstraints = {
-      facingMode: { ideal: cara },
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
-    };
+    // Con video, 720p a 30 cuadros como mucho: los videos viven 24 h y
+    // tienen que pesar poco (~4 MB cada 30 s). Solo fotos: 1080p, que la
+    // foto sale de este mismo cuadro.
+    const vertical = typeof window !== 'undefined' && window.innerHeight > window.innerWidth;
+    const video: MediaTrackConstraints = videoSoportado
+      ? {
+        facingMode: { ideal: cara },
+        width: { ideal: vertical ? MAX_LADO_CORTO : MAX_LADO_LARGO },
+        height: { ideal: vertical ? MAX_LADO_LARGO : MAX_LADO_CORTO },
+        frameRate: { ideal: FPS, max: FPS },
+      }
+      : { facingMode: { ideal: cara }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+    // Si la cámara no acepta el tope de cuadros, se pide sin restricciones finas.
+    const laxo: MediaTrackConstraints = { facingMode: { ideal: cara } };
     let stream: MediaStream | null = null;
     let conAudio = false;
     try {
@@ -149,6 +150,9 @@ export function CamaraCaptura({
       // y grabar video mudo.
       if (videoSoportado) {
         try { stream = await navigator.mediaDevices.getUserMedia({ video, audio: false }); } catch { stream = null; }
+      }
+      if (!stream) {
+        try { stream = await navigator.mediaDevices.getUserMedia({ video: laxo, audio: false }); } catch { stream = null; }
       }
     }
     if (pedido !== pedidoRef.current) { stream?.getTracks().forEach((t) => t.stop()); return; }
@@ -180,6 +184,9 @@ export function CamaraCaptura({
       // Invalida un getUserMedia en vuelo: si resuelve después de cerrar,
       // apaga sus pistas en vez de dejar la cámara prendida.
       pedidos.current++;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setComprimiendo(null);
       detenerGrabacion(true);
       detenerStream();
       if (holdRef.current) { clearTimeout(holdRef.current); holdRef.current = null; }
@@ -258,10 +265,10 @@ export function CamaraCaptura({
 
   // ── Captura ──
 
-  const mostrarVista = useCallback((file: File, kind: MediaKind) => {
+  const mostrarVista = useCallback((file: File, kind: MediaKind, origen: Vista['origen'] = 'archivo') => {
     setVista((v) => {
       if (v) URL.revokeObjectURL(v.url);
-      return { file, kind, url: URL.createObjectURL(file) };
+      return { file, kind, url: URL.createObjectURL(file), origen };
     });
   }, []);
 
@@ -283,7 +290,7 @@ export function CamaraCaptura({
       canvas.width = 0;
       canvas.height = 0;
       if (!blob) { setAviso('No se pudo sacar la foto. Probá de nuevo.'); return; }
-      mostrarVista(new File([blob], `foto-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'image');
+      mostrarVista(new File([blob], `foto-${Date.now()}.jpg`, { type: 'image/jpeg' }), 'image', 'camara');
     }, 'image/jpeg', 0.9);
   }, [facing, mostrarVista]);
 
@@ -291,14 +298,14 @@ export function CamaraCaptura({
     const stream = streamRef.current;
     if (!stream || recorderRef.current) return;
     setAviso('');
-    const mime = elegirMime();
+    const mime = elegirMimeVideo();
     let rec: MediaRecorder;
     try {
       rec = new MediaRecorder(stream, {
         ...(mime ? { mimeType: mime } : {}),
-        // ~2,5 Mbps: 30 s quedan en unos 10 MB, lejos del tope de 30.
-        videoBitsPerSecond: 2_500_000,
-        audioBitsPerSecond: 128_000,
+        // ~1 Mbps + 64 kbps: 30 s quedan en unos 4 MB, lejos del tope de 10.
+        videoBitsPerSecond: VIDEO_BPS,
+        audioBitsPerSecond: AUDIO_BPS,
       });
     } catch {
       try { rec = new MediaRecorder(stream); } catch {
@@ -312,13 +319,12 @@ export function CamaraCaptura({
     rec.onstop = () => {
       setGrabando(false);
       if (descartarRef.current) { chunksRef.current = []; return; }
-      let tipo = tipoBase(rec.mimeType || mime || chunksRef.current[0]?.type || 'video/mp4');
-      if (tipo === 'video/x-matroska') tipo = 'video/webm';
+      const tipo = tipoGrabado(rec.mimeType || mime || chunksRef.current[0]?.type || 'video/mp4');
       const blob = new Blob(chunksRef.current, { type: tipo });
       chunksRef.current = [];
       if (!blob.size) { setAviso('El video quedó vacío. Probá de nuevo.'); return; }
       if (blob.size > VIDEO_MAX_BYTES) { setAviso(`El video puede pesar hasta ${VIDEO_MAX_MB} MB`); return; }
-      mostrarVista(new File([blob], `video-${Date.now()}.${extDe(tipo)}`, { type: tipo }), 'video');
+      mostrarVista(new File([blob], `video-${Date.now()}.${extDeTipo(tipo)}`, { type: tipo }), 'video', 'camara');
     };
     try {
       rec.start(1000);
@@ -334,7 +340,7 @@ export function CamaraCaptura({
     try { navigator.vibrate?.(30); } catch { /* sin vibración */ }
   }, [mostrarVista]);
 
-  const listoParaDisparar = estado === 'live' && listo && !vista && !revisando;
+  const listoParaDisparar = estado === 'live' && listo && !vista && !revisando && comprimiendo === null;
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -381,7 +387,9 @@ export function CamaraCaptura({
     if (kind === 'video' && !allowVideo) { setAviso('Acá solo se pueden subir fotos.'); return; }
     if (kind === 'video') {
       setRevisando(true);
-      const err = await validarVideo(file, maxVideoSeconds);
+      // El peso (y el formato, si se puede recomprimir) se miran después de
+      // comprimir, al tocar "Usar": un video de 60 MB de la galería entra.
+      const err = await validarVideo(file, maxVideoSeconds, { chequearPeso: false, chequearFormato: !puedeComprimir() });
       setRevisando(false);
       if (err) { setAviso(err); return; }
     }
@@ -389,6 +397,7 @@ export function CamaraCaptura({
   };
 
   const repetir = () => {
+    if (comprimiendo !== null) return;
     if (vista) URL.revokeObjectURL(vista.url);
     setVista(null);
     setAviso('');
@@ -398,11 +407,38 @@ export function CamaraCaptura({
     }
   };
 
-  const usar = () => {
-    if (!vista) return;
-    const { file, kind } = vista;
-    onCapture(file, kind);
-    onClose();
+  const usar = async () => {
+    if (!vista || comprimiendo !== null) return;
+    const { file, kind, origen } = vista;
+    if (kind === 'image') { onCapture(file, kind); onClose(); return; }
+    // Video: se comprime acá (galería / cámara del teléfono) y se aplica el
+    // tope de 10 MB, así todas las pantallas que usan la cámara suben poco.
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setAviso('');
+    setComprimiendo(0);
+    try {
+      const r = await prepararVideo(file, {
+        yaComprimido: origen === 'camara',
+        maxSegundos: maxVideoSeconds,
+        signal: ctrl.signal,
+        onProgreso: (p) => { if (!ctrl.signal.aborted) setComprimiendo(p); },
+      });
+      if (ctrl.signal.aborted) return;
+      onCapture(r.file, 'video');
+      onClose();
+    } catch (e) {
+      if (e instanceof CompresionCancelada || ctrl.signal.aborted) return;
+      setAviso(e instanceof Error ? e.message : `El video puede pesar hasta ${VIDEO_MAX_MB} MB`);
+    } finally {
+      if (abortRef.current === ctrl) { abortRef.current = null; setComprimiendo(null); }
+    }
+  };
+
+  const cancelarCompresion = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setComprimiendo(null);
   };
 
   if (!open || typeof document === 'undefined') return null;
@@ -516,13 +552,40 @@ export function CamaraCaptura({
         className="relative z-10 px-6 pt-4 bg-gradient-to-t from-black/70 to-transparent"
         style={{ paddingBottom: 'calc(1.25rem + var(--sab, 0px))' }}
       >
+        {vista?.kind === 'video' && comprimiendo === null && !aviso && !revisando && (
+          <p className="mb-3 text-center text-xs text-white/80">⏳ Los videos se borran a las 24 h.</p>
+        )}
         {(aviso || revisando) && (
           <p role="status" className="mx-auto mb-3 w-fit max-w-full rounded-full bg-black/70 px-4 py-2 text-center text-sm">
             {revisando ? 'Revisando el video…' : aviso}
           </p>
         )}
 
-        {vista ? (
+        {vista && comprimiendo !== null ? (
+          <div className="max-w-md mx-auto" role="status" aria-live="polite">
+            <p className="text-center text-sm font-semibold tabular-nums">
+              Comprimiendo video… {Math.round(comprimiendo * 100)}%
+            </p>
+            <div
+              className="mt-2 h-2 rounded-full bg-white/20 overflow-hidden"
+              role="progressbar"
+              aria-label="Comprimiendo video"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(comprimiendo * 100)}
+            >
+              <div className="h-full bg-brand-500 transition-[width] duration-300" style={{ width: `${Math.round(comprimiendo * 100)}%` }} />
+            </div>
+            <p className="mt-2 text-center text-xs text-white/70">Tarda más o menos lo que dura el video. Dejá la pantalla prendida.</p>
+            <button
+              type="button"
+              onClick={cancelarCompresion}
+              className="mt-3 w-full min-h-[48px] rounded-2xl border border-white/50 font-semibold active:bg-white/10"
+            >
+              Cancelar
+            </button>
+          </div>
+        ) : vista ? (
           <div className="flex gap-3 max-w-md mx-auto">
             <button
               type="button"
@@ -533,7 +596,7 @@ export function CamaraCaptura({
             </button>
             <button
               type="button"
-              onClick={usar}
+              onClick={() => void usar()}
               className="flex-1 min-h-[52px] rounded-2xl bg-brand-500 font-bold flex items-center justify-center gap-2 shadow-lg shadow-brand-500/30 active:scale-[0.98] transition"
             >
               <Check size={18} /> Usar

@@ -15,6 +15,7 @@ import { formatMoney } from '@/lib/money';
 import { withBase } from '@/lib/navigation';
 import { tap, aviso } from '@/lib/haptics';
 import { rutaLogin } from '@/lib/volver';
+import { useRequiereApp } from '@/lib/vistaNavegador';
 import { usePedido, MAX_LINEAS, MAX_QTY } from '@/lib/pedido';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
@@ -28,7 +29,7 @@ import { Stepper } from '@/components/pedidos/piezas';
 import { BeneficioPlus } from '@/components/plus/BeneficioPlus';
 import { TarjetaPlusSheet } from '@/components/plus/TarjetaPlus';
 import { VideoMiniatura } from '@/components/media/Video';
-import { esVideo } from '@/components/media/media';
+import { esVideo, videoVencido } from '@/components/media/media';
 
 /**
  * Página pública de un negocio: /local?id=<uuid> (o ?slug=<slug>).
@@ -133,7 +134,7 @@ function LocalInner() {
     initialPageParam: null as string | null,
     queryFn: async ({ pageParam }): Promise<FeedPost[]> => {
       let q = supabase.from('business_posts')
-        .select('id, media_url, media_type, caption, product_id, campaign_id, likes_count, created_at, product:products(name, price, is_available), campaign:campaigns(title, status)')
+        .select('id, media_url, media_type, expires_at, caption, product_id, campaign_id, likes_count, created_at, product:products(name, price, is_available), campaign:campaigns(title, status)')
         .eq('business_id', bid!).eq('kind', 'post')
         .order('created_at', { ascending: false })
         .limit(POSTS_POR_PAGINA);
@@ -154,6 +155,7 @@ function LocalInner() {
         is_verified: !!business?.is_verified,
         media_url: r.media_url,
         media_type: r.media_type ?? null,
+        expires_at: r.expires_at ?? null,
         caption: r.caption,
         // Igual que posts_feed(): un producto que ya no está en la carta o
         // una promo vencida no ofrecen botón (llevarían a algo que no existe).
@@ -175,6 +177,10 @@ function LocalInner() {
 
   const follow = useFollow(bid, perfil?.following);
   const pedido = usePedido(bid);
+  // Abierto en el navegador del celular (link compartido): lo que necesita
+  // la app abre la instalación en vez de actuar (lib/vistaNavegador.ts).
+  const app = useRequiereApp();
+  const seguir = () => { if (app.pedir('seguir a este negocio')) return; void follow.toggle(); };
   const aceptaReservas = !!business?.accepts_bookings && !!perfil?.is_public;
   const aceptaPedidos = !!business?.accepts_pickup && !!perfil?.is_public;
 
@@ -255,11 +261,13 @@ function LocalInner() {
 
   const abrirReserva = () => {
     void tap();
+    if (app.pedir('reservar')) return;
     if (!user) { pedirLogin(); return; }
     setReservaAbierta(true);
   };
 
   const agregar = (p: Product) => {
+    if (app.pedir('pedir')) return;
     if (pedido.items.length >= MAX_LINEAS && !pedido.qtyOf(p.id)) {
       void aviso();
       setToast(`Hasta ${MAX_LINEAS} productos distintos por pedido`);
@@ -309,7 +317,7 @@ function LocalInner() {
   const esPlus = !!profile?.is_verified;
 
   return (
-    <div className={`max-w-lg mx-auto ${mostrarBarra ? 'pb-28' : 'pb-8'}`}>
+    <div className={`max-w-lg mx-auto ${mostrarBarra ? 'pb-28' : 'pb-8'}`} onClickCapture={app.interceptar}>
       {/* ── Portada ── */}
       <div className="relative">
         {cover ? (
@@ -382,7 +390,7 @@ function LocalInner() {
         {/* Acciones principales */}
         <div className="mt-4 flex gap-2">
           <button
-            onClick={() => void follow.toggle()}
+            onClick={seguir}
             aria-pressed={follow.siguiendo}
             className={`flex-1 min-h-[44px] rounded-xl text-sm font-semibold transition active:scale-[0.98] ${
               follow.siguiendo
@@ -494,7 +502,7 @@ function LocalInner() {
               texto={follow.siguiendo ? 'Te avisamos cuando suba algo.' : 'Seguilo y te avisamos cuando suba algo.'}
             >
               {!follow.siguiendo && (
-                <button onClick={() => void follow.toggle()} className="mt-4 min-h-[44px] px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold">
+                <button onClick={seguir} className="mt-4 min-h-[44px] px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold">
                   Seguir
                 </button>
               )}
@@ -502,7 +510,7 @@ function LocalInner() {
           ) : (
             <>
               <div className="grid grid-cols-3 gap-0.5 mt-0.5">
-                {posts.map(p => (
+                {posts.filter(p => !videoVencido(p, p.media_url)).map(p => (
                   <button
                     key={p.id}
                     onClick={() => { void tap(); setPostAbierto(p.id); }}
@@ -510,7 +518,7 @@ function LocalInner() {
                     className="relative aspect-square bg-subtle overflow-hidden active:opacity-80"
                   >
                     {esVideo(p.media_type, p.media_url)
-                      ? <VideoMiniatura src={p.media_url} className="w-full h-full object-cover" />
+                      ? <VideoMiniatura src={p.media_url} expiresAt={p.expires_at} createdAt={p.created_at} className="w-full h-full object-cover" />
                       : <img src={p.media_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
                     {p.product_id && (
                       <span className="absolute top-1.5 right-1.5 rounded-full bg-black/45 p-1 text-white" aria-hidden>

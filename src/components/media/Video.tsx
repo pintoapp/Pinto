@@ -2,7 +2,50 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Play, Volume2, VolumeX } from 'lucide-react';
-import { urlMiniatura } from './media';
+import { tiempoRestante, urlMiniatura, venceVideo } from './media';
+
+/**
+ * La hora actual, que se refresca sola cada `cadaMs`: para las cuentas
+ * regresivas de los videos de 24 h y para esconder los que vencen con la
+ * pantalla abierta.
+ */
+export function useAhora(cadaMs = 60_000): number {
+  const [ahora, setAhora] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setAhora(Date.now()), cadaMs);
+    return () => clearInterval(t);
+  }, [cadaMs]);
+  return ahora;
+}
+
+/**
+ * "⏳ 18 h": lo que le queda a un video antes de borrarse (034). Sin
+ * `expiresAt` se calcula desde `createdAt` + 24 h; si no hay ninguno de los
+ * dos, o ya venció, no muestra nada.
+ */
+export function ChipVence({
+  expiresAt,
+  createdAt,
+  className = '',
+}: {
+  expiresAt?: string | null;
+  createdAt?: string | null;
+  className?: string;
+}) {
+  const ahora = useAhora();
+  const vence = venceVideo(expiresAt, createdAt);
+  const texto = vence == null ? '' : tiempoRestante(vence, ahora);
+  if (!texto) return null;
+  return (
+    <span
+      className={`inline-flex items-center gap-0.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[0.65rem] font-semibold leading-none text-white tabular-nums ${className}`}
+      title={`Este video se borra en ${texto}`}
+    >
+      <span aria-hidden>⏳</span> {texto}
+      <span className="sr-only"> para que se borre</span>
+    </span>
+  );
+}
 
 /**
  * Video de un feed: mudo, en bucle y SOLO reproduciéndose mientras se ve.
@@ -90,7 +133,20 @@ export function VideoAuto({
  * Miniatura de video para grillas: el primer cuadro y un ícono de play.
  * No se reproduce; tocarla abre el visor (lo decide el contenedor).
  */
-export function VideoMiniatura({ src, className = '', iconSize = 18 }: { src: string; className?: string; iconSize?: number }) {
+export function VideoMiniatura({
+  src,
+  className = '',
+  iconSize = 18,
+  expiresAt,
+  createdAt,
+}: {
+  src: string;
+  className?: string;
+  iconSize?: number;
+  /** Para el chip "⏳ 18 h" (034). Sin ninguno de los dos no hay chip. */
+  expiresAt?: string | null;
+  createdAt?: string | null;
+}) {
   return (
     <>
       <video
@@ -107,6 +163,9 @@ export function VideoMiniatura({ src, className = '', iconSize = 18 }: { src: st
           <Play size={iconSize} className="fill-white" />
         </span>
       </span>
+      {(expiresAt || createdAt) && (
+        <ChipVence expiresAt={expiresAt} createdAt={createdAt} className="absolute top-1 left-1 pointer-events-none" />
+      )}
     </>
   );
 }

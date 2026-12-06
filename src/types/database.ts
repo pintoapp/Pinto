@@ -341,6 +341,8 @@ export interface PlanPhoto {
   caption: string | null;
   /** 031: los momentos de un plan pueden ser videos (hasta 30 s). */
   media_type: MediaType;
+  /** 034: los videos vencen a las 24 h (null en las fotos). */
+  expires_at: string | null;
   created_at: string;
   user?: Profile;
 }

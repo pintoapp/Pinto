@@ -2,6 +2,7 @@
 
 import { Component, type ReactNode } from 'react';
 import { hrefDeApp } from './basePath';
+import { reportError } from '@/lib/errorReport';
 
 /**
  * Red de contención para errores de render.
@@ -37,6 +38,8 @@ export class ErrorBoundary extends Component<Props, State> {
     // Queda en logcat: `adb logcat | grep chromium` lo muestra desde el
     // teléfono, que es la única forma de verlo en la app instalada.
     console.error('[pinto] error de render:', error, info?.componentStack);
+    // Y al panel de admin (pestaña "Errores"), con el árbol de componentes.
+    reportError(error, info?.componentStack ?? null);
   }
 
   reset = () => this.setState({ error: null });

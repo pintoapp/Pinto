@@ -38,7 +38,7 @@ export default function RegisterPage() {
     // pide coherencia entre esa declaración y la app. Antes no se preguntaba
     // la edad en ningún momento del alta.
     if (!acceptedTerms) {
-      setError('Necesitamos que confirmes tu edad y aceptes la política de privacidad');
+      setError('Necesitamos que confirmes tu edad y aceptes los Términos y la Política de privacidad');
       return;
     }
     setLoading(true);
@@ -212,8 +212,10 @@ export default function RegisterPage() {
               className="mt-0.5 rounded border-line-strong shrink-0"
             />
             <span>
-              Tengo 13 años o más y acepto la{' '}
-              <Link href="/privacidad" className="text-brand-500 underline">política de privacidad</Link>
+              Tengo 13 años o más y acepto los{' '}
+              <Link href="/terminos" className="text-brand-500 underline">Términos y condiciones</Link>
+              , la{' '}
+              <Link href="/privacidad" className="text-brand-500 underline">Política de privacidad</Link>
               {' '}y los{' '}
               <Link href="/seguridad-infantil" className="text-brand-500 underline">estándares de seguridad</Link>
               {' '}de Pintó.

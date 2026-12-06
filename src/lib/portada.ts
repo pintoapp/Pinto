@@ -7,13 +7,27 @@
  * el link (WhatsApp, Instagram) y abre Pintó desde el ícono.
  *
  * Excepciones, que sí se ven en el navegador: lo que llega por mail
- * (confirmar la cuenta, recuperar y cambiar la contraseña), las páginas legales y /instalar.
+ * (confirmar la cuenta, recuperar y cambiar la contraseña), las páginas
+ * legales (privacidad, términos, botones de arrepentimiento y de baja),
+ * /instalar y las que se comparten (RUTAS_COMPARTIBLES).
+ *
+ * Las rutas van ancladas al final (con o sin barra): sin eso "/campana"
+ * también dejaba pasar "/negocio/campanas".
  *
  * Este módulo no es 'use client' a propósito: el layout (servidor) mete el
  * script en el HTML para que la app no llegue a pintarse antes de hidratar.
  */
 
-export const RUTAS_SIN_PORTADA = '\\/(instalar|confirmado|actualizar-clave|recuperar-clave|privacidad|seguridad-infantil)';
+export const RUTAS_SIN_PORTADA = '\\/(instalar|confirmado|actualizar-clave|recuperar-clave|privacidad|seguridad-infantil|terminos|arrepentimiento|baja|local|campana|planes\\/detalle)\\/?$';
+
+/**
+ * Las que se comparten por WhatsApp: un negocio, una promo, un plan. En el
+ * navegador del celular se pueden mirar, con la barra "Instalá la app" en
+ * lugar de la de navegación, y lo que necesita la app (reservar, seguir,
+ * escribir, pedir, sumarse, me gusta) abre la instalación
+ * (lib/vistaNavegador.ts).
+ */
+export const RUTAS_COMPARTIBLES = '\\/(local|campana|planes\\/detalle)\\/?$';
 
 /**
  * Corre antes de que React hidrate. Marca <html data-portada> (el CSS de

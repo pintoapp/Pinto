@@ -9,7 +9,7 @@
 // esta función las borra de verdad.
 //
 // Despliegue:
-//   supabase functions deploy cleanup-storage
+//   supabase functions deploy cleanup-storage --no-verify-jwt   (valida la clave ella misma)
 //
 // Programación (después del barrido diario de las 4:00):
 //   select cron.schedule('cleanup-storage', '15 4 * * *', $$
@@ -34,6 +34,11 @@ interface QueueRow {
 Deno.serve(async (req) => {
   if (req.method !== 'POST') {
     return new Response('Method not allowed', { status: 405 });
+  }
+  // Solo la base (con la clave de servicio) puede pedir que se borren archivos.
+  const bearer = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
+  if (!clavesDeServicio().some((k) => timingSafeEqual(bearer, k))) {
+    return Response.json({ error: 'No autorizado' }, { status: 401 });
   }
 
   const supabase = createClient(
@@ -93,3 +98,25 @@ Deno.serve(async (req) => {
 
   return Response.json({ deleted, failed, batch: pending.length });
 });
+
+/** La service_role (JWT) y las secret keys nuevas (sb_secret_…). Igual que send-push. */
+function clavesDeServicio(): string[] {
+  const claves = [Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''];
+  const raw = Deno.env.get('SUPABASE_SECRET_KEYS') ?? '';
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (Array.isArray(v)) claves.push(...v.map(String));
+    else if (v && typeof v === 'object') claves.push(...Object.values(v as Record<string, unknown>).map(String));
+    else if (typeof v === 'string') claves.push(v);
+  } catch {
+    claves.push(...raw.split(',').map((x) => x.trim()));
+  }
+  return claves.filter((k) => k.length > 20);
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}

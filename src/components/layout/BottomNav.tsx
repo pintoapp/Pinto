@@ -8,6 +8,8 @@ import { useUnreadCount } from '@/lib/inbox';
 import { tap } from '@/lib/haptics';
 import { useMyBusiness } from '@/lib/business';
 import { usePendingRequestsCount } from '@/lib/negocioPedidos';
+import { useEnNavegadorMovil, esRutaCompartible } from '@/lib/vistaNavegador';
+import { BannerInstalar } from '@/components/pwa/BannerInstalar';
 
 /**
  * Barra inferior.
@@ -59,6 +61,12 @@ export function BottomNav() {
   const { business } = useMyBusiness({ enabled: esNegocio });
   // La barra está montada siempre: es el lugar para escuchar en vivo.
   const pendientes = usePendingRequestsCount(esNegocio ? business?.id : undefined, { live: true });
+  const enNavegador = useEnNavegadorMovil();
+
+  // En el navegador del celular solo se ven las páginas sueltas (legales,
+  // links de mail, y lo compartido): la navegación llevaría a la portada. En
+  // lo compartido, su lugar lo ocupa la barra de "Instalá la app".
+  if (enNavegador) return esRutaCompartible(pathname) ? <BannerInstalar /> : null;
 
   if (pathname?.startsWith('/login') || pathname?.startsWith('/registro') || pathname?.startsWith('/instalar') || pathname?.startsWith('/confirmado')) return null;
   if (role === 'admin' && pathname?.startsWith('/admin')) return null;

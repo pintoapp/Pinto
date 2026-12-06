@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bell, BellOff, Check, Chrome, Copy, Download, MapPin, MessageCircle, MoreHorizontal,
-  MoreVertical, PlusSquare, Share, ShoppingBag, Sparkles,
+  MoreVertical, PlusSquare, Share, ShoppingBag, Sparkles, X,
 } from 'lucide-react';
 import {
   BASE, installMode, isMobile, isStandalone, onPwaChange, openInChrome, promptInstall,
@@ -14,6 +14,8 @@ import { esPortada } from '@/lib/portada';
 import { setPushActive } from '@/lib/notifications';
 import { Onboarding, ONBOARDING_KEY } from '@/components/shared/Onboarding';
 import { tap, exito, error as hapticError } from '@/lib/haptics';
+import { onPedirInstalar } from '@/lib/vistaNavegador';
+import { LinksLegales } from '@/components/shared/LinksLegales';
 
 /**
  * Primer contacto con Pintó.
@@ -26,6 +28,12 @@ import { tap, exito, error as hapticError } from '@/lib/haptics';
  * nada más: la persona vuelve a donde tocó el link y abre Pintó desde el
  * ícono. En iPhone los avisos solo andan con la app abierta desde inicio:
  * se piden ahí.
+ *
+ * EN UNA PÁGINA COMPARTIDA (un negocio, una promo, un plan: ver
+ * lib/vistaNavegador.ts), la misma pantalla de instalar se abre encima
+ * cuando la persona toca "Instalar" en la barra de abajo o algo que necesita
+ * la app (reservar, seguir…), con el motivo arriba y una X para volver a lo
+ * que estaba mirando.
  *
  * EN LA APP INSTALADA (o en la compu), la primera vez:
  *   1. PRESENTACIÓN (3 pasos), una sola vez.
@@ -52,6 +60,8 @@ async function corresponderPedirAvisos(): Promise<boolean> {
 export function FirstRun() {
   const [etapa, setEtapa] = useState<Etapa>(null);
   const [montado, setMontado] = useState(false);
+  // Abierta a pedido desde una página compartida: se puede cerrar.
+  const [aPedido, setAPedido] = useState<{ motivo?: string } | null>(null);
 
   const siguiente = useCallback(async (desde: Etapa) => {
     if (desde === null) {
@@ -76,15 +86,30 @@ export function FirstRun() {
     void siguiente(null);
   }, [siguiente]);
 
+  useEffect(() => onPedirInstalar((motivo) => {
+    setAPedido({ motivo });
+    void alreadyInstalled().then((ya) => setEtapa(ya ? 'ya-instalada' : 'install'), () => setEtapa('install'));
+  }), []);
+
+  const cerrar = useCallback(() => { setAPedido(null); setEtapa(null); }, []);
+
   if (!montado || etapa === null) return null;
 
   if (etapa === 'onboarding') return <Onboarding onDone={() => void siguiente('onboarding')} />;
 
   return createPortal(
     <div className="fixed inset-0 z-[80] bg-canvas overflow-y-auto"
+      role={aPedido ? 'dialog' : undefined} aria-modal={aPedido ? true : undefined}
       style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
+      {aPedido && etapa !== 'push' && (
+        <button onClick={() => { void tap(); cerrar(); }} aria-label="Cerrar y seguir mirando"
+          className="fixed z-[82] right-3 min-w-[44px] min-h-[44px] rounded-full bg-subtle text-muted flex items-center justify-center"
+          style={{ top: 'calc(env(safe-area-inset-top) + 0.75rem)' }}>
+          <X size={20} aria-hidden />
+        </button>
+      )}
       {etapa === 'install' && (
-        <PantallaInstalar onInstalada={() => {
+        <PantallaInstalar motivo={aPedido?.motivo} conLegales={!aPedido} onInstalada={() => {
           // Sin esperar a pushState(): la pantalla cambia al instante y, si
           // los avisos no se pueden pedir acá, se salta al "¡Listo!".
           setEtapa('install-push');
@@ -141,7 +166,13 @@ const BENEFICIOS = [
   { Icon: Bell, t: 'Te avisamos al toque', d: 'Promos nuevas, respuestas y planes, como un mensaje.' },
 ];
 
-function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
+function PantallaInstalar({ onInstalada, motivo, conLegales = true }: {
+  onInstalada: () => void;
+  /** Por qué se abrió (desde una página compartida): "Para reservar, instalá Pintó…". */
+  motivo?: string;
+  /** Los links legales del pie: en la portada sí; abierta encima de una página, ya los tiene la página. */
+  conLegales?: boolean;
+}) {
   const modo = useSyncExternalStore<InstallMode>(onPwaChange, installMode, () => 'desktop');
   const instaladaPorMenu = useSyncExternalStore(onPwaChange, justInstalled, () => false);
   const [copiado, setCopiado] = useState(false);
@@ -166,6 +197,11 @@ function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
       <Heroe />
 
       <div className="text-center animate-slide-up" style={{ animationDelay: '.15s' }}>
+        {motivo && (
+          <p className="mb-3 rounded-2xl bg-brand-50 dark:bg-brand-500/15 text-brand-700 dark:text-brand-300 text-sm font-semibold px-4 py-2.5">
+            {motivo}
+          </p>
+        )}
         <h1 className="text-[1.7rem] leading-tight font-display font-extrabold text-ink">
           Bienvenido a <span className="text-gradient">Pintó</span>
         </h1>
@@ -250,6 +286,10 @@ function PantallaInstalar({ onInstalada }: { onInstalada: () => void }) {
           </div>
         )}
       </div>
+
+      {/* Pie legal, chico. Navegación dura: con la portada puesta la app no
+          está montada y la página nueva tiene que cargar de cero. */}
+      {conLegales && <LinksLegales duro className={modo === 'ios' ? 'pb-8' : ''} />}
 
       {/* iPhone: flecha que señala la barra de Safari, abajo */}
       {modo === 'ios' && (

@@ -15,6 +15,7 @@ import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { BeneficioPlus } from '@/components/plus/BeneficioPlus';
 import { cuandoAbre, esErrorSoloPlus } from '@/lib/plus';
+import { useRequiereApp } from '@/lib/vistaNavegador';
 
 const TYPE_LABELS: Record<string, string> = {
   promo: '🏷️ Promo',
@@ -35,6 +36,9 @@ function CampaignDetailInner() {
   const [msgText, setMsgText] = useState('');
   const [msgError, setMsgError] = useState('');
   const [msgSent, setMsgSent] = useState(false);
+  // Link compartido abierto en el navegador del celular: lo que necesita la
+  // app abre la instalación (lib/vistaNavegador.ts).
+  const app = useRequiereApp();
 
   const { data: campaign, isLoading, error: campaignError, refetch, isFetching } = useQuery({
     queryKey: ['campaign', id],
@@ -188,7 +192,7 @@ function CampaignDetailInner() {
   const endDate = new Date(campaign.ends_at);
 
   return (
-    <div className="max-w-lg mx-auto pb-32">
+    <div className="max-w-lg mx-auto pb-32" onClickCapture={app.interceptar}>
       {/* top = recorte del notch (ver perfil/ver): con top-0 el header se
           pegaba debajo de la barra de estado al scrollear en la PWA. */}
       <div className="sticky z-10 flex items-center justify-between px-4 py-3 glass" style={{ top: 'var(--sat, 0px)' }}>
@@ -198,7 +202,7 @@ function CampaignDetailInner() {
           className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
         <div className="flex gap-2">
           <button
-            onClick={() => toggleFavorite.mutate()}
+            onClick={() => { if (!app.pedir('guardar esta promo')) toggleFavorite.mutate(); }}
             disabled={toggleFavorite.isPending}
             aria-label={isFavorited ? 'Quitar de favoritos' : 'Agregar a favoritos'}
             aria-pressed={!!isFavorited}
@@ -292,7 +296,7 @@ function CampaignDetailInner() {
                 ✅ Consulta enviada — ver mis mensajes
               </Link>
             ) : !showMsgBox ? (
-              <button onClick={() => user ? setShowMsgBox(true) : router.push('/login')}
+              <button onClick={() => { if (app.pedir('consultarle al negocio')) return; if (user) setShowMsgBox(true); else router.push('/login'); }}
                 className="w-full flex items-center justify-center gap-2 py-3 bg-surface border-2 border-dashed border-brand-200 text-brand-500 font-bold rounded-xl text-sm hover:border-brand-400 transition">
                 💬 Consultale al negocio
               </button>
@@ -385,7 +389,7 @@ function CampaignDetailInner() {
                   <button onClick={() => setPartySize(partySize + 1)} aria-label="Una persona más" className="min-w-[44px] min-h-[44px] text-lg">+</button>
                 </div>
               )}
-              <button onClick={() => reserve.mutate()} disabled={reserve.isPending || authLoading}
+              <button onClick={() => { if (!app.pedir('reservar')) reserve.mutate(); }} disabled={reserve.isPending || authLoading}
                 className="flex-1 py-3 bg-brand-500 text-white font-semibold rounded-xl hover:bg-brand-600 disabled:opacity-50 transition shadow-md shadow-brand-500/20">
                 {reserve.isPending ? 'Reservando...' : '¡Me sumo! 🙋'}
               </button>
@@ -404,6 +408,7 @@ function CampaignDetailInner() {
 function CampaignPlans({ campaignId }: { campaignId: string }) {
   const { user, role } = useAuth();
   const router = useRouter();
+  const app = useRequiereApp();
 
   // Antes cualquier error se tragaba y se mostraba "Nadie armó un plan
   // todavía". Ahora se propaga (sb) y se ofrece reintentar.
@@ -426,7 +431,7 @@ function CampaignPlans({ campaignId }: { campaignId: string }) {
         <h3 className="font-semibold text-sm">👥 Planes para esta promo</h3>
         {role !== 'business' && (
           <button
-            onClick={() => user ? router.push(`/planes/crear?campaign=${campaignId}`) : router.push('/login')}
+            onClick={() => { if (app.pedir('armar un plan')) return; router.push(user ? `/planes/crear?campaign=${campaignId}` : '/login'); }}
             className="flex items-center gap-1 text-xs font-medium text-brand-500 bg-brand-50 px-3 py-2.5 min-h-[36px] rounded-full"
           >
             <UserPlus size={12} /> Armar plan

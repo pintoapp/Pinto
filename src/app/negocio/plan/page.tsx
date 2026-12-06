@@ -12,6 +12,7 @@ import { formatMoney } from '@/lib/money';
 import { plataRedonda, rangoUltimos, useValueReport } from '@/lib/negocioPedidos';
 import { exito, error as hapticError, golpe } from '@/lib/haptics';
 import { PageSpinner } from '@/components/shared/PageSpinner';
+import { LinksLegales } from '@/components/shared/LinksLegales';
 import { Banner, BusinessGate, ConfirmSheet, PageHeader, errMsg, fechaLarga, invokeFn } from '@/components/business/kit';
 
 /**
@@ -325,6 +326,8 @@ function PlanInner() {
           </section>
         </div>
       </BusinessGate>
+
+      <LinksLegales className="px-4 pt-6" />
 
       <ConfirmSheet
         open={confirmCancel}

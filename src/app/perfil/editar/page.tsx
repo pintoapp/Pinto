@@ -11,6 +11,7 @@ import { moderateAll } from '@/lib/moderation';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { CamaraCaptura } from '@/components/media/CamaraCaptura';
+import { prepareImage } from '@/components/business/kit';
 
 export default function EditarPerfilPage() {
   const { user, profile, refreshProfile, loading: authLoading } = useAuth();
@@ -102,13 +103,17 @@ export default function EditarPerfilPage() {
 
     setUploadingPhoto(true);
     try {
+      // Se achica antes de subir (lado mayor 1600 px, JPEG 0,82): el avatar
+      // se subía tal cual, y una foto de celular de 4-12 MB pasaba el tope
+      // de 5 MB del bucket o tardaba una eternidad en bajar en cada lista.
+      const blob = await prepareImage(file, { maxSide: 1600, quality: 0.82 });
       // Límite de tamaño: el bucket rechaza >5 MB y sin este chequeo el
       // usuario solo veía un error críptico de Storage.
-      if (file.size > 5 * 1024 * 1024) {
+      if (blob.size > 5 * 1024 * 1024) {
         throw new Error('La foto no puede superar los 5 MB');
       }
 
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const ext = 'jpg';
       // La ruta ahora arranca con el id del usuario. Antes era
       // `avatars/<uid>.<ext>` y las policies de Storage solo miraban el
       // bucket, así que CUALQUIER usuario autenticado podía sobrescribir o
@@ -118,7 +123,7 @@ export default function EditarPerfilPage() {
 
       const { error: uploadErr } = await supabase.storage
         .from('avatars')
-        .upload(filePath, file, { upsert: true, contentType: file.type });
+        .upload(filePath, blob, { upsert: true, contentType: 'image/jpeg' });
 
       if (uploadErr) throw uploadErr;
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRequiereApp } from '@/lib/vistaNavegador';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Heart, MessageCircle, UtensilsCrossed, Tag } from 'lucide-react';
@@ -9,8 +10,8 @@ import { formatMoney } from '@/lib/money';
 import { tap } from '@/lib/haptics';
 import { VerifiedBadge } from './VerifiedBadge';
 import { useFollow, useLike, type FeedPost } from './hooks';
-import { VideoAuto } from '@/components/media/Video';
-import { esVideo } from '@/components/media/media';
+import { ChipVence, VideoAuto, useAhora } from '@/components/media/Video';
+import { esVideo, videoVencido } from '@/components/media/media';
 
 /** "hace 3 horas". Sin fecha válida no se muestra nada antes que "NaN". */
 export function haceCuanto(iso: string): string {
@@ -65,10 +66,12 @@ export function PostCard({
   onNavigate?: () => void;
 }) {
   const { liked, count, toggle, like } = useLike(post);
+  const requiereApp = useRequiereApp();
   const follow = useFollow(post.business_id, post.following);
   const [expandida, setExpandida] = useState(false);
   const [corazon, setCorazon] = useState(0);
   const ultimoToque = useRef(0);
+  const ahora = useAhora();
 
   // El corazón grande se apaga solo; el timeout se limpia si la tarjeta se
   // desmonta (scroll virtualizado, cambio de pantalla).
@@ -78,10 +81,19 @@ export function PostCard({
     return () => clearTimeout(t);
   }, [corazon]);
 
+  // Los videos vencen a las 24 h (034) y su archivo se borra: si venció con
+  // la pantalla abierta (o el barrido de la base todavía no pasó), la
+  // tarjeta desaparece en vez de mostrar un video roto.
+  if (videoVencido(post, post.media_url, ahora)) return null;
+  const video = esVideo(post.media_type, post.media_url);
+
   const onImagen = () => {
     const ahora = Date.now();
     if (ahora - ultimoToque.current < 300) {
       ultimoToque.current = 0;
+      // En el navegador del celular (link compartido) dar me gusta pide
+      // instalar la app, igual que el botón del corazón.
+      if (requiereApp.pedir('dar me gusta')) return;
       setCorazon(c => c + 1);
       like();
     } else {
@@ -120,7 +132,7 @@ export function PostCard({
         className={`relative bg-subtle select-none ${variant === 'sheet' ? 'rounded-2xl overflow-hidden' : ''}`}
         onClick={onImagen}
       >
-        {esVideo(post.media_type, post.media_url) ? (
+        {video ? (
           <VideoAuto
             src={post.media_url}
             label={caption ? caption.slice(0, 120) : `Video de ${post.business_name}`}
@@ -134,6 +146,13 @@ export function PostCard({
             decoding="async"
             draggable={false}
             className="w-full aspect-[4/5] object-cover"
+          />
+        )}
+        {video && (
+          <ChipVence
+            expiresAt={post.expires_at}
+            createdAt={post.created_at}
+            className="absolute top-2 left-2 pointer-events-none"
           />
         )}
         {corazon > 0 && (

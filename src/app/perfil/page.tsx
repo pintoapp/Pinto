@@ -10,6 +10,7 @@ import type { UserInterest } from '@/types/database';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { SelectorTema } from '@/components/shared/SelectorTema';
+import { LinksLegales } from '@/components/shared/LinksLegales';
 import { PushCard } from '@/components/pwa/PushCard';
 import { AnilloPlus } from '@/components/plus/AnilloPlus';
 import { usePlusProgram, useMyPlusSummary, ahorroDelMes } from '@/lib/plus';
@@ -233,6 +234,7 @@ function LegalLinks() {
         <Link href="/privacidad" className="text-xs text-faint underline">Política de privacidad</Link>
         <Link href="/seguridad-infantil" className="text-xs text-faint underline">Seguridad infantil</Link>
       </div>
+      <LinksLegales />
       <Link href="/perfil/eliminar" className="block text-xs text-red-400">Eliminar mi cuenta</Link>
       <p className="text-[0.6rem] text-faint pt-2">Pintó · Catamarca, Argentina</p>
       {/* Sirve para saber qué build está corriendo sin tener que adivinar */}

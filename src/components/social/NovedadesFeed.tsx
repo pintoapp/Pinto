@@ -8,6 +8,8 @@ import { useAuth } from '@/lib/auth';
 import { sb } from '@/lib/sb';
 import { PostCard } from './PostCard';
 import type { FeedPost } from './hooks';
+import { useAhora } from '@/components/media/Video';
+import { videoVencido } from '@/components/media/media';
 
 const POR_PAGINA = 10;
 
@@ -48,7 +50,9 @@ export function NovedadesFeed() {
     return () => obs.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  const posts = data?.pages.flat() ?? [];
+  // Los videos vencidos (034) no se muestran aunque sigan en el caché.
+  const ahora = useAhora();
+  const posts = (data?.pages.flat() ?? []).filter(p => !videoVencido(p, p.media_url, ahora));
 
   return (
     <section className="px-4 pb-8" aria-labelledby="novedades-titulo">

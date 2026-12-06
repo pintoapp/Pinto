@@ -14,7 +14,7 @@ import { setPushActive } from './notifications';
 /** Rutas a las que una notificación puede navegar. Nada fuera de esta lista. */
 const ALLOWED_ROUTE_PREFIXES = [
   '/planes', '/negocio', '/mensajes', '/reservas', '/fidelidad', '/campana',
-  '/perfil', '/feed', '/avisos', '/pedidos', '/local', '/plus', '/explorar',
+  '/perfil', '/feed', '/avisos', '/pedidos', '/local', '/plus', '/explorar', '/admin',
 ];
 
 /**

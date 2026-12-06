@@ -9,7 +9,7 @@ import { rutaLogin } from '@/lib/volver';
 import { tap, error as hapticError } from '@/lib/haptics';
 import type { MediaType } from '@/types/database';
 
-/** Una publicación tal como la devuelve posts_feed() (025). */
+/** Una publicación tal como la devuelve posts_feed() (025, 034). */
 export type FeedPost = {
   id: string;
   business_id: string;
@@ -32,6 +32,12 @@ export type FeedPost = {
   liked: boolean;
   following: boolean;
   created_at: string;
+  /**
+   * 034: los videos vencen a las 24 h. posts_feed() lo devuelve desde la
+   * 034; la grilla del local puede no traerlo, y entonces se calcula desde
+   * created_at (videoVencido / ChipVence).
+   */
+  expires_at?: string | null;
 };
 
 /** Perfil armado del negocio (business_profile() en 025). */

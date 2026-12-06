@@ -10,17 +10,21 @@ import { sb } from '@/lib/sb';
 import { QueryState } from '@/components/shared/QueryState';
 import { error as hapticError } from '@/lib/haptics';
 import { Ingresos } from '@/components/admin/Ingresos';
+import { Errores } from '@/components/admin/Errores';
+import { Arrepentimientos } from '@/components/admin/Arrepentimientos';
 
 // "Verificaciones" se sacó: la verificación de identidad deja de existir en
 // el producto ("verificado" pasa a ser "tiene plan pago", y eso se maneja
 // por otro lado).
-type Tab = 'earnings' | 'businesses' | 'campaigns' | 'reports' | 'stats';
-const TABS: Tab[] = ['earnings', 'businesses', 'campaigns', 'reports', 'stats'];
+type Tab = 'earnings' | 'businesses' | 'campaigns' | 'reports' | 'withdrawals' | 'errors' | 'stats';
+const TABS: Tab[] = ['earnings', 'businesses', 'campaigns', 'reports', 'withdrawals', 'errors', 'stats'];
 const TAB_LABELS: Record<Tab, string> = {
   earnings: 'Ingresos',
   businesses: 'Negocios',
   campaigns: 'Campañas',
   reports: 'Reportes',
+  withdrawals: 'Arrepentimientos',
+  errors: 'Errores',
   stats: 'Métricas',
 };
 
@@ -345,6 +349,8 @@ export default function AdminDashboard() {
         ))}
 
         {tab === 'earnings' && <Ingresos />}
+        {tab === 'withdrawals' && <Arrepentimientos />}
+        {tab === 'errors' && <Errores />}
 
         {tab === 'stats' && (
           <div className="space-y-4">

@@ -23,6 +23,7 @@ import { QueryState } from '@/components/shared/QueryState';
 import { BottomSheet } from '@/components/social/BottomSheet';
 import { LogoNegocio } from '@/components/social/PostCard';
 import { TarjetaPlus } from '@/components/plus/TarjetaPlus';
+import { LinksLegales } from '@/components/shared/LinksLegales';
 
 /**
  * Pintó Plus: el club de beneficios de las personas (030).
@@ -434,6 +435,8 @@ function PlusInner() {
           </>
         )}
       </div>
+
+      <LinksLegales className="px-4 pt-8" />
 
       <BottomSheet
         open={confirmar}

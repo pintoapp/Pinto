@@ -14,6 +14,9 @@ import { FirstRun } from '@/components/pwa/FirstRun';
 import { useRouter, usePathname } from 'next/navigation';
 import { ErrorBoundary } from '@/components/shared/ErrorBoundary';
 import { TemaProvider } from '@/lib/theme';
+import { initErrorReporting } from '@/lib/errorReport';
+import { enNavegadorMovil, esRutaSinPortada } from '@/lib/vistaNavegador';
+import { hrefDeApp } from '@/components/shared/basePath';
 
 function NotificationManager() {
   // Se depende de user.id y no del objeto `user`: supabase-js devuelve una
@@ -111,6 +114,38 @@ function RouteErrorBoundary({ children }: { children: ReactNode }) {
 
 const sinCambios = () => () => {};
 
+// Una sola vez por carga de la página (es idempotente; el efecto puede
+// correr dos veces en desarrollo).
+function ErrorReporter() {
+  useEffect(() => { initErrorReporting(); }, []);
+  return null;
+}
+
+/**
+ * En el navegador del celular se ven algunas páginas sueltas (portada.ts),
+ * pero desde ellas un link o el botón "atrás" navegan del lado del cliente
+ * y el script de portada no vuelve a correr: se vería la app entera. Si la
+ * ruta nueva no es una de las sueltas, se recarga de verdad y aparece la
+ * portada de instalación, como si se hubiera abierto ese link.
+ */
+function GuardiaNavegador() {
+  const pathname = usePathname();
+  useEffect(() => {
+    if (!pathname || esPortada() || !enNavegadorMovil() || esRutaSinPortada(pathname)) return;
+    const destino = hrefDeApp(`${pathname}${window.location.search}`);
+    // Seguro contra un bucle: si el script de portada no se pudo correr, la
+    // recarga caería acá otra vez. Una sola recarga por destino cada 10 s.
+    try {
+      const k = 'pinto:guardia-navegador';
+      const [ult, t] = (window.sessionStorage.getItem(k) || '').split('|');
+      if (ult === destino && Date.now() - Number(t) < 10_000) return;
+      window.sessionStorage.setItem(k, `${destino}|${Date.now()}`);
+    } catch { /* sin storage: se recarga igual */ }
+    window.location.replace(destino);
+  }, [pathname]);
+  return null;
+}
+
 export function Providers({ children }: { children: ReactNode }) {
   // En la portada de instalación la app no se monta: ni pantallas ni
   // consultas. NotificationManager sí, porque registra el service worker y
@@ -134,6 +169,8 @@ export function Providers({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <TemaProvider>
       <AuthProvider>
+        <ErrorReporter />
+        <GuardiaNavegador />
         <NotificationManager />
         <NotificationRouter />
         {!portada && <RouteErrorBoundary>{children}</RouteErrorBoundary>}

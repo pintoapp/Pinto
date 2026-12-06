@@ -1,10 +1,12 @@
+import Link from 'next/link';
+
 export default function PrivacyPage() {
   return (
     <div className="min-h-screen bg-canvas py-8 px-4">
       <div className="max-w-2xl mx-auto bg-surface rounded-2xl p-8 shadow-sm">
         <h1 className="text-2xl font-bold text-gradient mb-1">Pintó</h1>
         <h2 className="text-xl font-bold text-ink mb-1">Política de Privacidad</h2>
-        <p className="text-faint text-sm mb-6">Última actualización: 11 de septiembre de 2026</p>
+        <p className="text-faint text-sm mb-6">Última actualización: 6 de diciembre de 2026</p>
 
         <p className="text-muted text-sm mb-6">
           Pintó (&quot;nosotros&quot;, &quot;la app&quot;) es una aplicación de activación social local desarrollada en San Fernando del Valle de Catamarca, Argentina. Esta política describe cómo recopilamos, usamos y protegemos tu información personal.
@@ -14,7 +16,9 @@ export default function PrivacyPage() {
           <ul className="list-disc pl-5 space-y-1 text-sm text-muted">
             <li><b>Datos de cuenta:</b> nombre, email, año de nacimiento (opcional), género (opcional), foto de perfil (opcional).</li>
             <li><b>Datos de ubicación:</b> coordenadas GPS cuando usás la función &quot;Cerca mío&quot;, solo con tu permiso.</li>
-            <li><b>Contenido generado:</b> planes sociales, mensajes de chat grupal, fotos, reseñas y valoraciones.</li>
+            <li><b>Contenido generado:</b> planes sociales, mensajes de chat grupal, fotos y videos, reseñas y valoraciones.</li>
+            <li><b>Pagos:</b> si contratás un plan de negocio o Pintó Plus, guardamos el estado de la suscripción y los montos que Mercado Pago nos confirma. <b>No guardamos los datos de tu tarjeta</b>: los carga y procesa Mercado Pago.</li>
+            <li><b>Registros técnicos de errores:</b> cuando la app falla, guardamos el mensaje de error, la pantalla donde pasó, el modelo de navegador y la versión de la app, asociados a tu cuenta si tenías sesión. Sirven solo para arreglar fallas.</li>
             <li><b>Datos de uso:</b> interacciones con la app, planes a los que te unís, favoritos.</li>
             <li><b>Identificador de notificaciones:</b> el token de Firebase Cloud Messaging de tu dispositivo, si aceptás recibir avisos. Es un identificador del dispositivo, no tuyo, y se borra al cerrar sesión o al eliminar tu cuenta.</li>
           </ul>
@@ -26,7 +30,8 @@ export default function PrivacyPage() {
             <li>Para mostrarte planes, promos y negocios cercanos.</li>
             <li>Para facilitar la comunicación entre miembros de un plan.</li>
             <li>Para calcular tu reputación basada en reseñas.</li>
-            <li>Para mejorar la experiencia de la app.</li>
+            <li>Para mejorar la experiencia de la app y arreglar los errores que aparezcan.</li>
+            <li>Para gestionar tu plan de negocio o tu Pintó Plus y los pedidos de arrepentimiento o baja.</li>
             <li>Para enviarte avisos sobre tus planes, reservas y mensajes.</li>
           </ul>
         </Section>
@@ -44,6 +49,11 @@ export default function PrivacyPage() {
             (entrega de notificaciones push). Al abrir el mapa de &quot;Cerca mío&quot; se piden
             los mosaicos a <b>OpenStreetMap</b>, que recibe tu dirección IP.
           </p>
+          <p className="text-sm text-muted mt-2">
+            Los pagos los procesa <b>Mercado Pago</b>: cuando contratás, cargás tus datos de pago directamente en
+            Mercado Pago, que se rige por su propia política de privacidad. Pintó recibe solo la confirmación del
+            pago y el estado de la suscripción, nunca el número de tu tarjeta.
+          </p>
         </Section>
 
         <Section title="4. Almacenamiento y seguridad">
@@ -55,7 +65,10 @@ export default function PrivacyPage() {
         <Section title="5. Retención de datos">
           <ul className="list-disc pl-5 space-y-1 text-sm text-muted">
             <li>Chat de un plan: se elimina 30 días después de la fecha del plan.</li>
+            <li>Videos (publicaciones, historias y momentos de un plan): se eliminan a las 24 horas, junto con el archivo.</li>
             <li>Fotos de una juntada: se eliminan 180 días después, avisándote 7 días antes.</li>
+            <li>Fotos de publicaciones de un negocio: hasta que el negocio las borre. Historias: se dejan de ver a las 24 horas y se eliminan a los 7 días.</li>
+            <li>Registros técnicos de errores: se eliminan a los 30 días.</li>
             <li>Feed de actividad: se elimina después de 60 días.</li>
             <li>Notificaciones: se eliminan después de 30 días.</li>
             <li>Consultas a negocios: se eliminan a las 24 h de leídas, o a los 7 días si no se leyeron.</li>
@@ -112,6 +125,11 @@ export default function PrivacyPage() {
 
         <div className="mt-8 pt-6 border-t border-line text-center text-sm text-faint">
           <p>Pintó — Hecho con ❤️ en Catamarca</p>
+          <p className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">
+            <Link href="/terminos" className="underline">Términos y condiciones</Link>
+            <Link href="/arrepentimiento" className="underline">Botón de arrepentimiento</Link>
+            <Link href="/baja" className="underline">Botón de baja</Link>
+          </p>
         </div>
       </div>
     </div>

@@ -7,8 +7,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, Clock, Eye, Heart, ImagePlus, Send, Trash2 } from 'lucide-react';
 import type { BusinessPost } from '@/types/database';
 import { CamaraCaptura } from '@/components/media/CamaraCaptura';
-import { VideoMiniatura } from '@/components/media/Video';
-import { duracionVideo, esVideo, formatoVideo, pesoLegible, validarVideo, type MediaKind } from '@/components/media/media';
+import { VideoMiniatura, useAhora } from '@/components/media/Video';
+import {
+  duracionVideo, esVideo, formatoVideo, pesoLegible, validarVideo, videoVencido, type MediaKind,
+} from '@/components/media/media';
 import { supabase } from '@/lib/supabase';
 import { sbList } from '@/lib/sb';
 import { useMyBusiness } from '@/lib/business';
@@ -61,9 +63,10 @@ function PublicarInner() {
   const [published, setPublished] = useState<Kind | null>(null);
   const [toDelete, setToDelete] = useState<Post | null>(null);
   const [camara, setCamara] = useState(false);
-  // Un video se sube tal cual (sin recorte ni compresión): se guarda el
-  // archivo, su URL local para la vista previa y la duración, que decide si
-  // entra como historia (15 s) o solo como publicación (30 s).
+  // Un video llega ya comprimido por la cámara (720p, ~1 Mbps, ≤ 10 MB) y
+  // se sube sin recorte: se guarda el archivo, su URL local para la vista
+  // previa y la duración, que decide si entra como historia (15 s) o solo
+  // como publicación (30 s).
   const [video, setVideo] = useState<{ file: File; url: string; segundos: number } | null>(null);
   const videoUrlRef = useRef<string | null>(null);
   videoUrlRef.current = video?.url ?? null;
@@ -244,6 +247,12 @@ function PublicarInner() {
   });
 
   const left = MAX_CAPTION - caption.length;
+  // Los videos vencidos (034) ya no tienen archivo: no se listan.
+  const ahora = useAhora();
+  const posts = useMemo(
+    () => (postsQ.data ?? []).filter((p) => !videoVencido(p, p.media_url, ahora)),
+    [postsQ.data, ahora],
+  );
 
   return (
     <div className="max-w-lg mx-auto pb-[calc(9rem+env(safe-area-inset-bottom,0px))]">
@@ -340,6 +349,11 @@ function PublicarInner() {
               )}
             </button>
           )}
+          {video && (
+            <p className="flex items-center justify-center gap-1.5 text-xs text-muted">
+              <Clock size={13} aria-hidden /> Los videos se borran a las 24 h.
+            </p>
+          )}
           {videoLargo && (
             <Banner tone="error">
               Las historias en video pueden durar hasta {MAX_SEG.story} segundos. Elegí uno más corto o subilo como publicación.
@@ -401,7 +415,7 @@ function PublicarInner() {
               <Banner tone="error" title="No pudimos cargar tus publicaciones">
                 <button onClick={() => { void postsQ.refetch(); }} className="underline font-semibold min-h-[44px]">Reintentar</button>
               </Banner>
-            ) : !postsQ.data?.length ? (
+            ) : !posts.length ? (
               <div className="text-center py-8 px-4 rounded-3xl border border-dashed border-line-strong">
                 <p className="text-4xl mb-2">📸</p>
                 <p className="text-sm text-muted">
@@ -410,7 +424,7 @@ function PublicarInner() {
               </div>
             ) : (
               <ul className="space-y-2">
-                {postsQ.data.map((p) => <PostRow key={p.id} post={p} onDelete={() => { void aviso(); setToDelete(p); }} />)}
+                {posts.map((p) => <PostRow key={p.id} post={p} onDelete={() => { void aviso(); setToDelete(p); }} />)}
               </ul>
             )}
           </section>
@@ -466,7 +480,14 @@ function PostRow({ post: p, onDelete }: { post: Post; onDelete: () => void }) {
     <li className="flex items-center gap-3 p-2.5 rounded-2xl border border-line bg-surface shadow-sm">
       {esVideo(p.media_type, p.media_url) ? (
         <span className={`relative shrink-0 rounded-xl overflow-hidden bg-subtle ${p.kind === 'story' ? 'w-11 h-16' : 'w-16 h-16'} ${expired ? 'opacity-50' : ''}`}>
-          <VideoMiniatura src={p.media_url} className="w-full h-full object-cover" iconSize={12} />
+          <VideoMiniatura
+            src={p.media_url}
+            className="w-full h-full object-cover"
+            iconSize={12}
+            // Las historias ya dicen abajo cuántas horas les quedan.
+            expiresAt={p.kind === 'post' ? p.expires_at : undefined}
+            createdAt={p.kind === 'post' ? p.created_at : undefined}
+          />
         </span>
       ) : (
         // eslint-disable-next-line @next/next/no-img-element

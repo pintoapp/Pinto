@@ -18,6 +18,7 @@ import { compartirPlan } from '@/lib/compartir';
 import { tap, exito, error as hapticoError } from '@/lib/haptics';
 import { useBlockedIds } from '@/lib/blocks';
 import { useUserLocation } from '@/lib/geolocation';
+import { useRequiereApp } from '@/lib/vistaNavegador';
 
 function PlanDetailInner() {
   const searchParams = useSearchParams();
@@ -31,6 +32,9 @@ function PlanDetailInner() {
   // Errores de las acciones del creador / miembro (aceptar, cancelar, salir).
   const [actionError, setActionError] = useState('');
   const [shareError, setShareError] = useState('');
+  // Link compartido abierto en el navegador del celular: sumarse necesita la
+  // app y abre la instalación (lib/vistaNavegador.ts).
+  const app = useRequiereApp();
 
   const { data: plan, isLoading, error: planError, refetch: refetchPlan, isFetching: fetchingPlan } = useQuery({
     queryKey: ['plan', id],
@@ -281,7 +285,7 @@ function PlanDetailInner() {
   };
 
   return (
-    <div className="max-w-lg mx-auto pb-24">
+    <div className="max-w-lg mx-auto pb-24" onClickCapture={app.interceptar}>
       <div className="sticky top-0 z-10 flex items-center gap-3 px-4 py-3 glass">
         <button onClick={() => router.back()} aria-label="Volver" className="rounded-full bg-surface/50 min-w-[44px] min-h-[44px] flex items-center justify-center"><ArrowLeft size={20} /></button>
         <h2 className="font-display font-bold truncate">{plan.title}</h2>
@@ -600,7 +604,7 @@ function PlanDetailInner() {
               </div>
             ) : (
               <button
-                onClick={() => user ? setShowJoinForm(true) : router.push('/login')}
+                onClick={() => { if (app.pedir('unirte al plan')) return; if (user) setShowJoinForm(true); else router.push('/login'); }}
                 className="w-full py-3 bg-brand-500 text-white font-semibold rounded-xl shadow-md shadow-brand-500/20"
               >
                 <UserPlus size={16} className="inline mr-1" /> Pedir unirme

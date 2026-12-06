@@ -9,8 +9,8 @@ import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-quer
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { CamaraCaptura } from '@/components/media/CamaraCaptura';
-import { VideoMiniatura } from '@/components/media/Video';
-import { esVideo, formatoVideo, pesoLegible, validarVideo, type MediaKind } from '@/components/media/media';
+import { ChipVence, VideoMiniatura, useAhora } from '@/components/media/Video';
+import { esVideo, formatoVideo, pesoLegible, validarVideo, videoVencido, type MediaKind } from '@/components/media/media';
 
 /** Lado mayor de la foto subida. Alcanza para verla a pantalla completa. */
 const MAX_LADO = 1600;
@@ -79,14 +79,17 @@ function FotosInner() {
   const queryClient = useQueryClient();
   const [uploading, setUploading] = useState<false | string>(false);
   const [camara, setCamara] = useState(false);
-  const [abierta, setAbierta] = useState<{ url: string; video: boolean } | null>(null);
+  const [abierta, setAbierta] = useState<{
+    url: string; video: boolean; expiresAt?: string | null; createdAt?: string | null;
+  } | null>(null);
+  const [subiendoVideo, setSubiendoVideo] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [deleting, setDeleting] = useState<string | null>(null);
   const [limite, setLimite] = useState(FOTOS_PAGE);
 
   // Con límite: el álbum de un plan concurrido no puede bajar cientos de
   // filas de una vez. keepPreviousData evita que "Ver más" vacíe la grilla.
-  const { data: photos, isPending, isError, refetch, isFetching } = useQuery({
+  const { data: filas, isPending, isError, refetch, isFetching } = useQuery({
     queryKey: ['plan_photos', planId, limite],
     queryFn: async () => {
       const data = await sb(supabase.from('plan_photos')
@@ -99,7 +102,11 @@ function FotosInner() {
     enabled: !!planId,
     placeholderData: keepPreviousData,
   });
-  const hayMas = (photos?.length ?? 0) >= limite;
+  const hayMas = (filas?.length ?? 0) >= limite;
+  // Los videos vencen a las 24 h (034) y su archivo se borra: los vencidos
+  // se esconden aunque el barrido de la base todavía no los haya sacado.
+  const ahora = useAhora();
+  const photos = filas?.filter((p: any) => !videoVencido(p, p.photo_url, ahora));
 
   /** Cuántas personas vio cada foto. */
   const { data: viewCounts } = useQuery({
@@ -127,6 +134,13 @@ function FotosInner() {
     if (ids.length) void supabase.rpc('mark_photos_seen', { p_photo_ids: ids });
   }, [photos, user]);
 
+  // Si el video abierto vence mientras se mira, el visor se cierra.
+  useEffect(() => {
+    if (abierta?.video && videoVencido({ media_type: 'video', expires_at: abierta.expiresAt, created_at: abierta.createdAt }, abierta.url, ahora)) {
+      setAbierta(null);
+    }
+  }, [abierta, ahora]);
+
   // Visor: Escape cierra.
   useEffect(() => {
     if (!abierta) return;
@@ -136,13 +150,14 @@ function FotosInner() {
   }, [abierta]);
 
   /**
-   * Video: se sube tal cual, sin comprimir (el navegador no puede recodificar
-   * video sin una librería pesada). Sin respaldo en data URL: un video no
-   * entra en una columna de texto.
+   * Video: llega ya comprimido por la cámara (720p, ~1 Mbps, ≤ 10 MB) y
+   * vence a las 24 h (034). Sin respaldo en data URL: un video no entra en
+   * una columna de texto.
    */
   const subirVideo = async (file: File) => {
     if (!user || !planId) return;
     setUploading(`Subiendo video (${pesoLegible(file.size)})…`);
+    setSubiendoVideo(true);
     setUploadError('');
     try {
       const err = await validarVideo(file, MAX_VIDEO_SEG);
@@ -167,6 +182,7 @@ function FotosInner() {
       setUploadError(err?.message || 'Error al subir el video');
     } finally {
       setUploading(false);
+      setSubiendoVideo(false);
     }
   };
 
@@ -275,7 +291,10 @@ function FotosInner() {
 
       <div className="px-4">
         {uploading && (
-          <p role="status" className="text-sm text-muted mb-3">{uploading}</p>
+          <p role="status" className="text-sm text-muted mb-3">
+            {uploading}
+            {subiendoVideo && <span className="block text-xs">⏳ Los videos se borran a las 24 h.</span>}
+          </p>
         )}
         {uploadError && (
           <div className="bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-300 text-sm px-4 py-2 rounded-xl mb-3">
@@ -303,12 +322,14 @@ function FotosInner() {
               <div key={p.id} className="relative rounded-xl overflow-hidden aspect-square group bg-subtle">
                 <button
                   type="button"
-                  onClick={() => setAbierta({ url: p.photo_url, video: esVideo(p.media_type, p.photo_url) })}
+                  onClick={() => setAbierta({
+                    url: p.photo_url, video: esVideo(p.media_type, p.photo_url), expiresAt: p.expires_at, createdAt: p.created_at,
+                  })}
                   aria-label={esVideo(p.media_type, p.photo_url) ? 'Ver video' : 'Ver foto'}
                   className="absolute inset-0 w-full h-full"
                 >
                   {esVideo(p.media_type, p.photo_url)
-                    ? <VideoMiniatura src={p.photo_url} className="w-full h-full object-cover" />
+                    ? <VideoMiniatura src={p.photo_url} className="w-full h-full object-cover" expiresAt={p.expires_at} createdAt={p.created_at} />
                     : <img src={p.photo_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
                 </button>
                 <div className="pointer-events-none absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/60 to-transparent p-2 flex items-end justify-between gap-1">
@@ -380,6 +401,13 @@ function FotosInner() {
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={abierta.url} alt="" className="max-w-full max-h-full object-contain" />
+          )}
+          {abierta.video && (
+            <ChipVence
+              expiresAt={abierta.expiresAt}
+              createdAt={abierta.createdAt}
+              className="absolute left-3 top-[calc(1.1rem+var(--sat,0px))] !text-xs !px-2.5 !py-1.5"
+            />
           )}
           <button
             type="button"
