@@ -1,27 +1,31 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
-import { Camera, Copy, Download, MessageSquareReply, Share2, Store } from 'lucide-react';
+import Link from 'next/link';
+import { CalendarDays, Camera, Copy, Download, MessageSquareReply, Share2, ShoppingBag, Store } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
 import { moderateContent } from '@/lib/moderation';
 import { withBase } from '@/lib/navigation';
 import { exito, error as hapticError, tap } from '@/lib/haptics';
+import { parseMoney } from '@/lib/money';
+import type { BusinessPedidosCols } from '@/lib/negocioPedidos';
 import type { Business } from '@/types/database';
 import { Banner, BusinessGate, PageHeader, errMsg, prepareImage, uploadBusinessMedia } from '@/components/business/kit';
 
 /**
- * Ajustes del negocio: respuesta automática, logo y el link para compartir.
+ * Ajustes del negocio: respuesta automática, logo, el link para compartir y
+ * qué recibe por Pintó (pedidos para retirar, reservas de mesa, 028).
  *
  * Son las tres cosas que el comercio tenía resueltas en WhatsApp Business
  * e Instagram (mensaje de bienvenida, foto de perfil, link en la bio). Si no
  * las encuentra acá, no se muda.
  */
 
-// Columnas de 025 que todavía no están en el tipo Business.
-type BusinessWithSettings = Business & { auto_reply?: string | null; auto_reply_enabled?: boolean };
+// Columnas de 025 y 028 que todavía no están en el tipo Business.
+type BusinessWithSettings = Business & BusinessPedidosCols & { auto_reply?: string | null; auto_reply_enabled?: boolean };
 
 const MAX_REPLY = 300;
 
@@ -67,6 +71,7 @@ export default function AjustesPage() {
         {business && (
           <div className="px-4 space-y-4">
             <LogoCard business={business} />
+            <PedidosReservasCard business={business} />
             <AutoReplyCard business={business} />
             <ShareCard business={business} />
           </div>
@@ -152,6 +157,175 @@ function LogoCard({ business }: { business: BusinessWithSettings }) {
       />
       {msg && <div className="mt-3"><Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner></div>}
     </section>
+  );
+}
+
+// ------------------------------------------------------------
+// Pedidos y reservas
+// ------------------------------------------------------------
+
+/**
+ * Qué puede pedirle la gente al negocio por Pintó, y su ticket promedio.
+ *
+ * Los interruptores se guardan en el acto (como la respuesta automática al
+ * apagarla): es lo que el dueño espera de un interruptor. El ticket va con
+ * su botón porque se escribe.
+ *
+ * El ticket promedio no se muestra a nadie: sirve para estimar cuánta plata
+ * le dejaron los clientes que trajo Pintó en /negocio/resultados.
+ */
+function PedidosReservasCard({ business }: { business: BusinessWithSettings }) {
+  const queryClient = useQueryClient();
+  // Sin 028 las columnas no vienen: se muestran como vienen por defecto.
+  const [bookings, setBookings] = useState(business.accepts_bookings ?? true);
+  const [pickup, setPickup] = useState(business.accepts_pickup ?? true);
+  const ticketGuardado = business.avg_ticket == null ? '' : String(Math.round(Number(business.avg_ticket)));
+  const [ticket, setTicket] = useState(ticketGuardado);
+  const [msg, setMsg] = useState<{ tone: 'ok' | 'error' | 'warn'; text: string } | null>(null);
+
+  // Sin productos disponibles no se puede pedir nada para retirar.
+  const productsQ = useQuery({
+    queryKey: ['negocio', 'productos_disponibles', business.id],
+    queryFn: async () => {
+      const { count, error } = await supabase.from('products')
+        .select('id', { count: 'exact', head: true })
+        .eq('business_id', business.id).eq('is_available', true);
+      if (error) throw error;
+      return count ?? 0;
+    },
+    staleTime: 60_000,
+  });
+  const sinProductos = productsQ.data === 0;
+
+  // Desde Resultados se llega con #pedidos-reservas; la tarjeta se dibuja
+  // después de cargar el negocio, así que el salto del navegador no la encuentra.
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (window.location.hash === '#pedidos-reservas') ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, []);
+
+  const save = useMutation({
+    mutationFn: async (patch: { accepts_bookings?: boolean; accepts_pickup?: boolean; avg_ticket?: number | null }) => {
+      const { error } = await supabase.from('businesses').update(patch).eq('id', business.id);
+      if (error) throw error;
+    },
+    onMutate: () => setMsg(null),
+    onSuccess: (_d, patch) => {
+      void exito();
+      if ('avg_ticket' in patch) {
+        setMsg({ tone: 'ok', text: patch.avg_ticket == null ? 'Sacaste el ticket promedio' : 'Listo: ya podemos estimar lo que te dejan los clientes de Pintó' });
+        void queryClient.invalidateQueries({ queryKey: ['business_value_report'] });
+      }
+      void queryClient.invalidateQueries({ queryKey: MY_BUSINESS_KEY });
+    },
+    onError: (e, patch) => {
+      void hapticError();
+      // El interruptor vuelve a como estaba si no se pudo guardar.
+      if ('accepts_bookings' in patch) setBookings(business.accepts_bookings ?? true);
+      if ('accepts_pickup' in patch) setPickup(business.accepts_pickup ?? true);
+      setMsg({ tone: 'error', text: errMsg(e, 'No se pudo guardar') });
+    },
+  });
+
+  const guardarTicket = () => {
+    const t = ticket.trim();
+    if (!t) { save.mutate({ avg_ticket: null }); return; }
+    const v = parseMoney(t);
+    if (v == null || v < 0) { setMsg({ tone: 'error', text: 'Escribí un número, por ejemplo 8000' }); return; }
+    if (v > 10_000_000) { setMsg({ tone: 'error', text: 'Ese número es demasiado grande' }); return; }
+    save.mutate({ avg_ticket: Math.round(v) });
+  };
+
+  const ticketDirty = ticket.trim() !== ticketGuardado;
+
+  return (
+    <section ref={ref} id="pedidos-reservas" className="rounded-3xl border border-line bg-surface p-4 shadow-sm scroll-mt-20">
+      <h2 className="font-display font-bold text-ink">Pedidos y reservas</h2>
+      <p className="text-xs text-muted">
+        Lo que la gente te puede pedir desde tu página de Pintó. No se cobra por la app: pagan en el local.
+      </p>
+
+      <div className="mt-3 divide-y divide-line">
+        <Interruptor
+          Icon={CalendarDays}
+          titulo="Reservas de mesa"
+          texto="Eligen día, hora y para cuántos. Vos confirmás o no."
+          on={bookings}
+          onChange={(v) => { setBookings(v); save.mutate({ accepts_bookings: v }); }}
+        />
+        <Interruptor
+          Icon={ShoppingBag}
+          titulo="Pedidos para retirar"
+          texto="Arman el pedido con tu catálogo y lo pagan al retirar."
+          on={pickup}
+          onChange={(v) => { setPickup(v); save.mutate({ accepts_pickup: v }); }}
+        />
+      </div>
+      {pickup && sinProductos && (
+        <div className="mt-2">
+          <Banner tone="warn">
+            Para recibir pedidos necesitás productos en tu{' '}
+            <Link href="/negocio/catalogo/" className="underline font-semibold">catálogo</Link>.
+          </Banner>
+        </div>
+      )}
+
+      <div className="mt-4 pt-4 border-t border-line">
+        <label htmlFor="avg-ticket" className="block text-sm font-semibold text-ink">Ticket promedio por persona ($)</label>
+        <p className="text-xs text-muted">
+          Más o menos cuánto gasta cada persona cuando viene. Con esto calculamos cuánta plata te dejaron los clientes que trajo Pintó. No lo ve nadie más.
+        </p>
+        <div className="mt-2 flex gap-2">
+          <input
+            id="avg-ticket"
+            type="text"
+            inputMode="numeric"
+            value={ticket}
+            onChange={(e) => setTicket(e.target.value)}
+            placeholder="Por ejemplo, 8000"
+            className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-line-strong bg-surface text-ink text-[16px] outline-none focus:border-brand-400"
+          />
+          <button
+            type="button"
+            onClick={guardarTicket}
+            disabled={!ticketDirty || save.isPending}
+            className="min-h-[48px] px-5 rounded-xl bg-brand-500 text-white font-bold disabled:opacity-40 active:scale-[0.98] transition"
+          >
+            {save.isPending && ticketDirty ? 'Guardando…' : 'Guardar'}
+          </button>
+        </div>
+      </div>
+
+      {msg && <div className="mt-3"><Banner tone={msg.tone} onClose={() => setMsg(null)}>{msg.text}</Banner></div>}
+    </section>
+  );
+}
+
+function Interruptor({
+  Icon, titulo, texto, on, onChange,
+}: { Icon: typeof Store; titulo: string; texto: string; on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center gap-3 py-2.5">
+      <span className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-500/15 text-brand-600 flex items-center justify-center shrink-0">
+        <Icon size={20} />
+      </span>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold text-ink">{titulo}</p>
+        <p className="text-xs text-muted">{texto}</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={titulo}
+        onClick={() => { void tap(); onChange(!on); }}
+        className="min-w-[52px] min-h-[44px] flex items-center justify-center shrink-0"
+      >
+        <span className={`w-11 h-6 rounded-full p-0.5 transition-colors ${on ? 'bg-green-500' : 'bg-line-strong'}`}>
+          <span className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : ''}`} />
+        </span>
+      </button>
+    </div>
   );
 }
 

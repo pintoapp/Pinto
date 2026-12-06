@@ -6,9 +6,11 @@ Cómo cobra Pintó, qué hay que configurar una vez y cómo verificar que anda.
 
 ## El modelo
 
-**Los negocios no venden por la app.** Pintó les lleva gente: promos,
-reservas, check-ins, la carta como vitrina, historias, publicaciones y chat.
-La compra pasa en el local, como siempre. (Decisión del 2026-12-05: hasta
+**Los negocios no cobran por la app.** Pintó les lleva gente: promos,
+reservas de mesa, pedidos para retirar (se pagan en el local), check-ins,
+la carta, historias, publicaciones y chat. El negocio ve todo eso en
+**Lo que Pintó te trajo** (`/negocio/resultados`, migración `028`) y el día
+1 de cada mes le llega el resumen: es lo que justifica la mensualidad. (Decisión del 2026-12-05: hasta
 la migración `027` hubo pedidos pagos con comisión; se sacaron.)
 
 Lo único que se cobra va a la cuenta de Mercado Pago de Pintó:
@@ -93,7 +95,7 @@ y lo que conteste MP es lo que cuenta. Si la notificación trae firma
 
 ### 4. Migraciones
 
-Correr en orden hasta la `027`. Todas se pueden volver a correr sin romper
+Correr en orden hasta la `028`. Todas se pueden volver a correr sin romper
 nada. La `027` borra las tablas de pedidos solo si están vacías.
 
 ### 5. Precios

@@ -30,7 +30,7 @@ export function myBusinessKey(userId: string | undefined) {
   return [...MY_BUSINESS_KEY, userId] as const;
 }
 
-export function useMyBusiness() {
+export function useMyBusiness({ enabled = true }: { enabled?: boolean } = {}) {
   const { user, loading: authLoading } = useAuth();
 
   const query = useQuery<Business | null>({
@@ -46,7 +46,9 @@ export function useMyBusiness() {
       );
       return ((rows ?? [])[0] as Business | undefined) ?? null;
     },
-    enabled: !!user,
+    // `enabled: false` lo usa la barra inferior para no pedir el negocio a
+    // quien no es dueño de uno.
+    enabled: !!user && enabled,
     staleTime: 60_000,
   });
 
@@ -55,7 +57,7 @@ export function useMyBusiness() {
     business: query.data ?? null,
     // Sin usuario todavía (auth resolviendo) también es "cargando": si no,
     // la pantalla mostraba "no tenés negocio" durante un instante.
-    isLoading: authLoading || (!!user && query.isLoading),
+    isLoading: authLoading || (!!user && enabled && query.isLoading),
   };
 }
 

@@ -6,32 +6,40 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, Share2, MessageCircle, MapPin, Clock, ChevronDown, ChevronRight,
-  UtensilsCrossed, Grid3x3, Tag, Flag, EyeOff,
+  UtensilsCrossed, Grid3x3, Tag, Flag, EyeOff, Plus, CalendarDays, ShoppingBag,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { sb } from '@/lib/sb';
 import { formatMoney } from '@/lib/money';
 import { withBase } from '@/lib/navigation';
-import { tap } from '@/lib/haptics';
+import { tap, aviso } from '@/lib/haptics';
+import { rutaLogin } from '@/lib/volver';
+import { usePedido, MAX_LINEAS, MAX_QTY } from '@/lib/pedido';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
 import { BottomSheet } from '@/components/social/BottomSheet';
 import { VerifiedBadge } from '@/components/social/VerifiedBadge';
 import { PostCard, LogoNegocio } from '@/components/social/PostCard';
-import { useFollow, type FeedPost, type BusinessProfileInfo } from '@/components/social/hooks';
+import { useFollow, rutaActual, type FeedPost, type BusinessProfileInfo } from '@/components/social/hooks';
+import { ReservaSheet } from '@/components/pedidos/ReservaSheet';
+import { PedidoSheet } from '@/components/pedidos/PedidoSheet';
+import { Stepper } from '@/components/pedidos/piezas';
 
 /**
  * Página pública de un negocio: /local?id=<uuid> (o ?slug=<slug>).
  *
  * Es el "perfil de Instagram" del negocio: arriba quién es y cómo
- * contactarlo, después sus publicaciones, la carta (vidriera con fotos y
- * precios: en Pintó no se vende, la compra se hace en el local) y las promos
- * vigentes.
+ * contactarlo, después sus publicaciones, la carta y las promos vigentes.
+ *
+ * En Pintó no se cobra: si el negocio lo acepta, se puede pedir una reserva
+ * de mesa o armar un pedido para retirar desde la carta, y se paga en el
+ * local. Los precios de la carta son de referencia; el total lo arma el
+ * servidor (create_business_request).
  *
  * Mirar no pide sesión (el link se comparte por WhatsApp y tiene que abrir
- * para cualquiera); seguir, dar like y escribir sí, y en ese caso se manda a
- * /login con la ruta para volver.
+ * para cualquiera); seguir, dar like, escribir, reservar y pedir sí, y en
+ * ese caso se manda a /login con la ruta para volver.
  *
  * Va por query string y no por /local/[id] porque el export estático no
  * puede generar una página por negocio.
@@ -161,6 +169,25 @@ function LocalInner() {
   const posts = useMemo(() => postsQ.data?.pages.flat() ?? [], [postsQ.data]);
 
   const follow = useFollow(bid, perfil?.following);
+  const pedido = usePedido(bid);
+  const aceptaReservas = !!business?.accepts_bookings && !!perfil?.is_public;
+  const aceptaPedidos = !!business?.accepts_pickup && !!perfil?.is_public;
+
+  // Una visita a la página cuenta para "Lo que Pintó te trajo". Una por
+  // negocio y por sesión del navegador: volver atrás o refrescar no suma.
+  useEffect(() => {
+    if (!bid) return;
+    const k = `pinto:vista:${bid}`;
+    try {
+      if (window.sessionStorage.getItem(k)) return;
+      window.sessionStorage.setItem(k, '1');
+    } catch { /* storage bloqueado: se registra igual, el servidor deduplica por día */ }
+    void supabase.rpc('log_business_view', { p_business_id: bid }).then(() => undefined, () => undefined);
+  }, [bid]);
+
+  // El pedido guardado se alinea con la carta de hoy (precios, stock).
+  const { sync } = pedido;
+  useEffect(() => { if (products) sync(products); }, [products, sync]);
 
   // ── Pestaña ──
   const [tab, setTab] = useState<Tab | null>(null);
@@ -189,6 +216,8 @@ function LocalInner() {
   // ── UI efímera ──
   const [verHorarios, setVerHorarios] = useState(false);
   const [postAbierto, setPostAbierto] = useState<string | null>(null);
+  const [reservaAbierta, setReservaAbierta] = useState(false);
+  const [pedidoAbierto, setPedidoAbierto] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => {
     if (!toast) return;
@@ -214,6 +243,24 @@ function LocalInner() {
     } catch {
       setToast('No se pudo copiar el link');
     }
+  };
+
+  const pedirLogin = () => router.push(rutaLogin(rutaActual()));
+
+  const abrirReserva = () => {
+    void tap();
+    if (!user) { pedirLogin(); return; }
+    setReservaAbierta(true);
+  };
+
+  const agregar = (p: Product) => {
+    if (pedido.items.length >= MAX_LINEAS && !pedido.qtyOf(p.id)) {
+      void aviso();
+      setToast(`Hasta ${MAX_LINEAS} productos distintos por pedido`);
+      return;
+    }
+    void tap();
+    pedido.add(p);
   };
 
   const volver = () => {
@@ -252,9 +299,10 @@ function LocalInner() {
     ? `https://www.google.com/maps/search/?api=1&query=${business.latitude},${business.longitude}`
     : business.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(business.address)}` : null;
   const postAbiertoData = postAbierto ? posts.find(p => p.id === postAbierto) : null;
+  const mostrarBarra = aceptaPedidos && pedido.count > 0;
 
   return (
-    <div className="max-w-lg mx-auto pb-8">
+    <div className={`max-w-lg mx-auto ${mostrarBarra ? 'pb-28' : 'pb-8'}`}>
       {/* ── Portada ── */}
       <div className="relative">
         {cover ? (
@@ -321,6 +369,14 @@ function LocalInner() {
           >
             {follow.siguiendo ? 'Siguiendo' : 'Seguir'}
           </button>
+          {aceptaReservas && (
+            <button
+              onClick={abrirReserva}
+              className="flex-1 min-h-[44px] rounded-xl text-sm font-semibold bg-accent-500 text-white shadow-md shadow-accent-500/25 flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+            >
+              <CalendarDays size={16} /> Reservar
+            </button>
+          )}
           <Link
             href={`/mensajes?id=${bid}`}
             onClick={() => void tap()}
@@ -460,7 +516,8 @@ function LocalInner() {
         <div role="tabpanel" className="px-4 pt-3 animate-fade-in">
           {(products?.length ?? 0) > 0 && (
             <p className="mb-2 text-xs text-muted">
-              Precios de referencia: se paga en el local. ¿Dudas?{' '}
+              {aceptaPedidos ? 'Pedí para retirar y pagás en el local. Precios de referencia. ' : 'Precios de referencia: se paga en el local. '}
+              ¿Dudas?{' '}
               <Link href={`/mensajes?id=${bid}`} className="text-brand-500 font-medium">Escribile</Link>.
             </p>
           )}
@@ -473,7 +530,14 @@ function LocalInner() {
               </Link>
             </Vacio>
           ) : (
-            <Carta productos={products} resaltado={resaltado} />
+            <Carta
+              productos={products}
+              resaltado={resaltado}
+              aceptaPedidos={aceptaPedidos}
+              qtyOf={pedido.qtyOf}
+              onAdd={agregar}
+              onSetQty={(id, q) => { void tap(); pedido.setQty(id, q); }}
+            />
           )}
         </div>
       )}
@@ -515,6 +579,49 @@ function LocalInner() {
         <Flag size={13} /> Denunciar este negocio
       </Link>
 
+      {/* ── Barra del pedido ── encima del BottomNav (4rem + home indicator). */}
+      {mostrarBarra && (
+        <div
+          className="fixed inset-x-0 z-40 px-4 animate-slide-up"
+          style={{ bottom: 'calc(4rem + var(--sab, 0px) + 0.5rem)' }}
+        >
+          <button
+            onClick={() => { void tap(); setPedidoAbierto(true); }}
+            className="max-w-lg mx-auto w-full min-h-[52px] rounded-2xl bg-brand-500 text-white shadow-xl shadow-brand-500/30 flex items-center gap-3 px-4 active:scale-[0.98] transition"
+          >
+            <ShoppingBag size={20} />
+            <span className="font-semibold">Ver pedido · {pedido.count}</span>
+            <span className="ml-auto font-bold">{formatMoney(pedido.total)}</span>
+          </button>
+        </div>
+      )}
+
+      {/* ── Hoja: reserva ── */}
+      {aceptaReservas && (
+        <ReservaSheet
+          open={reservaAbierta}
+          onClose={() => setReservaAbierta(false)}
+          businessId={business.id}
+          businessName={business.name}
+          horarios={hours}
+        />
+      )}
+
+      {/* ── Hoja: pedido para retirar ── */}
+      {aceptaPedidos && (
+        <PedidoSheet
+          open={pedidoAbierto}
+          onClose={() => setPedidoAbierto(false)}
+          onVerCarta={() => { setPedidoAbierto(false); setTab('carta'); }}
+          onNecesitaLogin={pedirLogin}
+          logueado={!!user}
+          businessId={business.id}
+          businessName={business.name}
+          horarios={hours}
+          pedido={pedido}
+        />
+      )}
+
       {/* ── Hoja: publicación ── */}
       <BottomSheet open={!!postAbiertoData} onClose={() => setPostAbierto(null)} title={business.name}>
         {postAbiertoData && <PostCard post={postAbiertoData} variant="sheet" onNavigate={() => setPostAbierto(null)} />}
@@ -544,8 +651,20 @@ function Stat({ n, label }: { n: number; label: string }) {
   );
 }
 
-/** La carta como vidriera: nombre, descripción, precio y foto. Sin compra. */
-function Carta({ productos, resaltado }: { productos: Product[]; resaltado: string | null }) {
+/**
+ * La carta: nombre, descripción, precio y foto. Si el negocio toma pedidos
+ * para retirar, cada producto suma al pedido; si no, es solo vidriera.
+ */
+function Carta({
+  productos, resaltado, aceptaPedidos, qtyOf, onAdd, onSetQty,
+}: {
+  productos: Product[];
+  resaltado: string | null;
+  aceptaPedidos: boolean;
+  qtyOf: (id: string) => number;
+  onAdd: (p: Product) => void;
+  onSetQty: (id: string, q: number) => void;
+}) {
   // Agrupado por categoría respetando el orden que eligió el negocio
   // (sort_order): la primera aparición de cada categoría define su lugar.
   const grupos = useMemo(() => {
@@ -564,22 +683,42 @@ function Carta({ productos, resaltado }: { productos: Product[]; resaltado: stri
         <section key={cat}>
           {grupos.length > 1 && <h3 className="font-display font-bold text-base text-ink mb-1">{cat}</h3>}
           <ul className="divide-y divide-line">
-            {items.map(p => (
-              <li
-                key={p.id}
-                id={`prod-${p.id}`}
-                className={`flex gap-3 py-3 scroll-mt-28 rounded-xl transition-colors duration-700 ${resaltado === p.id ? 'bg-brand-500/15 -mx-2 px-2' : ''}`}
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-sm text-ink">{p.name}</p>
-                  {p.description && <p className="text-xs text-muted mt-0.5 line-clamp-2">{p.description}</p>}
-                  <p className="text-sm font-bold text-ink mt-1">{formatMoney(Number(p.price))}</p>
-                </div>
-                {p.image_url && (
-                  <img src={p.image_url} alt="" loading="lazy" decoding="async" className="w-20 h-20 rounded-xl object-cover bg-subtle shrink-0" />
-                )}
-              </li>
-            ))}
+            {items.map(p => {
+              const qty = aceptaPedidos ? qtyOf(p.id) : 0;
+              return (
+                <li
+                  key={p.id}
+                  id={`prod-${p.id}`}
+                  className={`flex gap-3 py-3 scroll-mt-28 rounded-xl transition-colors duration-700 ${resaltado === p.id ? 'bg-brand-500/15 -mx-2 px-2' : ''}`}
+                >
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-sm text-ink">{p.name}</p>
+                    {p.description && <p className="text-xs text-muted mt-0.5 line-clamp-2">{p.description}</p>}
+                    <p className="text-sm font-bold text-ink mt-1">{formatMoney(Number(p.price))}</p>
+                  </div>
+                  {(p.image_url || aceptaPedidos) && (
+                    <div className="relative shrink-0 flex flex-col items-end justify-between gap-2">
+                      {p.image_url && (
+                        <img src={p.image_url} alt="" loading="lazy" decoding="async" className="w-20 h-20 rounded-xl object-cover bg-subtle" />
+                      )}
+                      {aceptaPedidos && (
+                        qty > 0 ? (
+                          <Stepper qty={qty} nombre={p.name} max={MAX_QTY} onChange={q => onSetQty(p.id, q)} />
+                        ) : (
+                          <button
+                            onClick={() => onAdd(p)}
+                            aria-label={`Agregar ${p.name}`}
+                            className={`min-h-[40px] px-4 rounded-full bg-brand-500 text-white text-sm font-semibold flex items-center gap-1 shadow-sm active:scale-95 transition ${p.image_url ? '-mt-6 mr-1 ring-2 ring-canvas' : ''}`}
+                          >
+                            <Plus size={15} /> Agregar
+                          </button>
+                        )
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </section>
       ))}

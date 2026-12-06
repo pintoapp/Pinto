@@ -179,7 +179,7 @@ async function receiveShare(request) {
 
 const ALLOWED = [
   '/planes', '/negocio', '/mensajes', '/reservas', '/fidelidad', '/campana',
-  '/perfil', '/feed', '/avisos', '/local', '/plus', '/explorar',
+  '/perfil', '/feed', '/avisos', '/pedidos', '/local', '/plus', '/explorar',
 ];
 
 /** El payload viene del servidor, pero una URL arbitraria sería una redirección abierta. */

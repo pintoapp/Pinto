@@ -123,9 +123,14 @@ function UserProfile() {
           <span className="font-medium text-sm">Editar perfil</span>
           <ChevronRight size={16} className="ml-auto text-faint" />
         </Link>
+        <Link href="/pedidos" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
+          <span className="text-xl">🛍️</span>
+          <span className="font-medium text-sm">Mis pedidos y reservas</span>
+          <ChevronRight size={16} className="ml-auto text-faint" />
+        </Link>
         <Link href="/reservas" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">
           <span className="text-xl">🎫</span>
-          <span className="font-medium text-sm">Mis reservas</span>
+          <span className="font-medium text-sm">Promos que reservé</span>
           <ChevronRight size={16} className="ml-auto text-faint" />
         </Link>
         <Link href="/plus" className="flex items-center gap-3 p-4 bg-surface rounded-xl border border-line shadow-sm">

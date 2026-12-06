@@ -39,6 +39,7 @@ function iconoDe(a: Aviso): string {
   const r = a.route ?? '';
   if (r.includes('/chat')) return '💬';
   if (r.includes('/mensajes')) return '✉️';
+  if (r.includes('/pedidos')) return '🛍️';
   if (r.includes('/local')) return '🏪';
   if (r.includes('/plus')) return '⭐';
   if (r.includes('/planes')) return '🤝';

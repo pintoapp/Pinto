@@ -38,7 +38,7 @@ const manifest = {
     shortcuts: [
       { name: 'Planes', url: `${BASE}/planes/`, icons: [{ src: icon('icon-192.png'), sizes: '192x192' }] },
       { name: 'Mensajes', url: `${BASE}/mensajes/`, icons: [{ src: icon('icon-192.png'), sizes: '192x192' }] },
-      { name: 'Mis reservas', url: `${BASE}/reservas/`, icons: [{ src: icon('icon-192.png'), sizes: '192x192' }] },
+      { name: 'Mis pedidos y reservas', url: `${BASE}/pedidos/`, icons: [{ src: icon('icon-192.png'), sizes: '192x192' }] },
       { name: 'Panel del negocio', url: `${BASE}/negocio/`, icons: [{ src: icon('icon-192.png'), sizes: '192x192' }] },
     ],
     // Compartir una foto desde la galería directo a una publicación del

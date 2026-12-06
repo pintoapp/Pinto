@@ -2,10 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, Users, Bell, User, LayoutDashboard, MessageCircle, Tag, PlusSquare } from 'lucide-react';
+import { Home, Users, Bell, User, LayoutDashboard, MessageCircle, ClipboardList, PlusSquare } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { useUnreadCount } from '@/lib/inbox';
 import { tap } from '@/lib/haptics';
+import { useMyBusiness } from '@/lib/business';
+import { usePendingRequestsCount } from '@/lib/negocioPedidos';
 
 /**
  * Barra inferior.
@@ -27,7 +29,10 @@ import { tap } from '@/lib/haptics';
  * son accesos desde Inicio, que es de donde salen.
  *
  * El negocio tiene en el centro "Publicar": es lo que más hace en el día,
- * como el + de Instagram.
+ * como el + de Instagram. Al lado, "Pedidos" (028) con el globito de lo que
+ * espera respuesta: un pedido o una reserva que el negocio no ve a tiempo es
+ * un cliente que Pintó le trajo y se pierde. Promos sigue a un toque desde
+ * el panel.
  */
 
 const userNav = [
@@ -40,7 +45,7 @@ const userNav = [
 
 const businessNav = [
   { href: '/negocio', label: 'Panel', icon: LayoutDashboard },
-  { href: '/negocio/campanas', label: 'Promos', icon: Tag },
+  { href: '/negocio/pedidos', label: 'Pedidos', icon: ClipboardList, conPendientes: true },
   { href: '/negocio/publicar', label: 'Publicar', icon: PlusSquare },
   { href: '/negocio/mensajes', label: 'Mensajes', icon: MessageCircle },
   { href: '/avisos', label: 'Avisos', icon: Bell, conGlobo: true },
@@ -50,6 +55,10 @@ export function BottomNav() {
   const pathname = usePathname();
   const { role } = useAuth();
   const sinLeer = useUnreadCount();
+  const esNegocio = role === 'business';
+  const { business } = useMyBusiness({ enabled: esNegocio });
+  // La barra está montada siempre: es el lugar para escuchar en vivo.
+  const pendientes = usePendingRequestsCount(esNegocio ? business?.id : undefined, { live: true });
 
   if (pathname?.startsWith('/login') || pathname?.startsWith('/registro') || pathname?.startsWith('/instalar') || pathname?.startsWith('/confirmado')) return null;
   if (role === 'admin' && pathname?.startsWith('/admin')) return null;
@@ -67,7 +76,9 @@ export function BottomNav() {
             : href === '/negocio'
               ? pathname === '/negocio'
               : pathname?.startsWith(href);
-          const globo = 'conGlobo' in resto && resto.conGlobo ? sinLeer : 0;
+          const globo = 'conGlobo' in resto && resto.conGlobo
+            ? sinLeer
+            : 'conPendientes' in resto && resto.conPendientes ? pendientes : 0;
 
           return (
             <Link
@@ -91,7 +102,7 @@ export function BottomNav() {
                 */}
                 {globo > 0 && (
                   <span
-                    aria-label={`${globo} sin leer`}
+                    aria-label={'conPendientes' in resto ? `${globo} por responder` : `${globo} sin leer`}
                     className="absolute -top-1.5 -right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-brand-500 text-white text-[0.6rem] font-bold flex items-center justify-center ring-2 ring-canvas"
                   >
                     {globo > 99 ? '99+' : globo}

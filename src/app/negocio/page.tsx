@@ -5,7 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { parseMoney, formatMoney } from '@/lib/money';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { sb } from '@/lib/sb';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
@@ -13,6 +13,7 @@ import type { BusinessLimits } from '@/types/database';
 import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
 import { exito, error as hapticError, aviso } from '@/lib/haptics';
 import { NegocioHub } from '@/components/business/NegocioHub';
+import { rangoEsteMes, usePendingRequestsCount, useValueReport } from '@/lib/negocioPedidos';
 
 export default function NegocioDashboard() {
   const queryClient = useQueryClient();
@@ -23,6 +24,10 @@ export default function NegocioDashboard() {
   // invalidaba otra: el panel seguía ofreciendo "Crear mi negocio" y el
   // dueño terminaba con dos.
   const { business, isLoading, error: businessError, refetch: refetchBusiness, isFetching: fetchingBusiness } = useMyBusiness();
+
+  // Pedidos y reservas por responder (028). Misma clave que el globito de la
+  // barra inferior, que es la que escucha en vivo.
+  const pendientes = usePendingRequestsCount(business?.id);
 
   // Solo conteos: con head:true PostgREST devuelve el número sin bajar filas.
   // Antes `count: 'exact'` sin head traía además todas las filas (hasta
@@ -211,8 +216,26 @@ export default function NegocioDashboard() {
       */}
       {business.status === 'active' && <EstadoVisibilidad businessId={business.id} verified={business.is_verified} />}
 
+      {pendientes > 0 && (
+        <Link
+          href="/negocio/pedidos/"
+          className="mx-4 mb-3 flex items-center gap-3 min-h-[60px] rounded-2xl bg-brand-500 text-white p-3.5 shadow-md shadow-brand-500/30 active:scale-[0.99] transition"
+        >
+          <span className="text-2xl animate-ring" aria-hidden>🛎️</span>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold">
+              {pendientes === 1 ? 'Tenés 1 pedido o reserva por responder' : `Tenés ${pendientes} pedidos o reservas por responder`}
+            </p>
+            <p className="text-xs text-white/85">Contestá rápido: es gente que Pintó te trae.</p>
+          </div>
+          <span className="text-lg" aria-hidden>›</span>
+        </Link>
+      )}
+
+      <LoQueTeTrajo businessId={business.id} />
+
       <div className="px-4 pb-4">
-        <NegocioHub businessId={business.id} badges={{ reservas: stats?.reservations ?? 0 }} />
+        <NegocioHub businessId={business.id} badges={{ pedidos: pendientes, reservas: stats?.reservations ?? 0 }} />
       </div>
 
       {/* Stats */}
@@ -492,6 +515,50 @@ function EstadoVisibilidad({ businessId, verified }: { businessId: string; verif
         <p className="text-sm font-bold text-ink">{titulo}</p>
         <p className="text-xs text-muted">{texto}</p>
       </div>
+      <span className="text-brand-500 text-lg" aria-hidden>›</span>
+    </Link>
+  );
+}
+
+/**
+ * "Este mes Pintó te trajo N personas", arriba del panel.
+ *
+ * Es lo primero que el dueño tiene que ver cada vez que entra: lo que le da
+ * Pintó a cambio de la mensualidad. Comparte clave con /negocio/resultados,
+ * así que al tocar la tarjeta el número ya está.
+ */
+function LoQueTeTrajo({ businessId }: { businessId: string }) {
+  const rango = useMemo(() => rangoEsteMes(), []);
+  const { data, isLoading, error } = useValueReport(businessId, rango);
+  // Sin 028 o sin red, la tarjeta no aparece: el panel no se rompe por esto.
+  if (error) return null;
+
+  const n = data?.people ?? 0;
+  return (
+    <Link
+      href="/negocio/resultados/"
+      className="mx-4 mb-3 flex items-center gap-3 min-h-[72px] rounded-2xl border border-green-200 dark:border-green-500/30 bg-gradient-to-br from-green-50 to-accent-50 dark:from-green-500/10 dark:to-accent-500/10 p-3.5 shadow-sm active:scale-[0.99] transition"
+    >
+      {isLoading ? (
+        <div className="flex-1 space-y-1.5" aria-busy="true">
+          <div className="skeleton h-4 w-3/4" />
+          <div className="skeleton h-3 w-1/2" />
+        </div>
+      ) : (
+        <>
+          <span className="font-display font-black text-3xl text-green-700 dark:text-green-300 tabular-nums min-w-[2.5rem] text-center">{n}</span>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold text-ink">
+              {n === 0 ? 'Este mes todavía no hay visitas por Pintó' : `Este mes Pintó te trajo ${n} ${n === 1 ? 'persona' : 'personas'}`}
+            </p>
+            <p className="text-xs text-muted">
+              {n === 0
+                ? `${data?.profile_views ?? 0} vieron tu perfil. Mirá cómo traer más gente.`
+                : `${data?.new_people ?? 0} ${data?.new_people === 1 ? 'nueva' : 'nuevas'} · Ver tus resultados`}
+            </p>
+          </div>
+        </>
+      )}
       <span className="text-brand-500 text-lg" aria-hidden>›</span>
     </Link>
   );

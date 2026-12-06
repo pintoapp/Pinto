@@ -1,13 +1,15 @@
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BadgeCheck, Check, CreditCard, EyeOff, Hourglass, ShieldAlert, Sparkles, Wallet } from 'lucide-react';
+import { BadgeCheck, Check, CreditCard, EyeOff, Hourglass, ShieldAlert, Sparkles, TrendingUp, Wallet } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { sbList } from '@/lib/sb';
 import { useMyBusiness } from '@/lib/business';
 import { formatMoney } from '@/lib/money';
+import { plataRedonda, rangoUltimos, useValueReport } from '@/lib/negocioPedidos';
 import { exito, error as hapticError, golpe } from '@/lib/haptics';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { Banner, BusinessGate, ConfirmSheet, PageHeader, errMsg, fechaLarga, invokeFn } from '@/components/business/kit';
@@ -218,6 +220,8 @@ function PlanInner() {
               onReactivate={() => document.getElementById('planes')?.scrollIntoView({ behavior: 'smooth' })}
             />
           ) : null}
+
+          {bid && <LoQuePagas businessId={bid} />}
 
           {/* Cómo funciona */}
           <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">
@@ -440,6 +444,42 @@ function StatusCard({
         Pagar y seguir visible
       </button>
     </section>
+  );
+}
+
+/**
+ * "En los últimos 30 días Pintó te trajo N personas", junto a los planes.
+ *
+ * Es la pantalla donde el dueño decide si paga: tiene que ver lo que está
+ * pagando, no solo el precio. Sin visitas todavía no se muestra nada (un
+ * cero acá no ayuda a nadie a decidir); el detalle está en Resultados.
+ */
+function LoQuePagas({ businessId }: { businessId: string }) {
+  const rango = useMemo(() => rangoUltimos(30), []);
+  const { data } = useValueReport(businessId, rango);
+  if (!data || data.people <= 0) return null;
+
+  const est = data.estimated_revenue;
+  return (
+    <Link
+      href="/negocio/resultados/"
+      className="flex items-center gap-3 rounded-3xl border border-green-200 dark:border-green-500/30 bg-green-50 dark:bg-green-500/10 p-4 active:scale-[0.99] transition"
+    >
+      <span className="w-10 h-10 rounded-xl bg-green-600 text-white flex items-center justify-center shrink-0">
+        <TrendingUp size={20} />
+      </span>
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-bold text-ink">
+          En los últimos 30 días Pintó te trajo {data.people} {data.people === 1 ? 'persona' : 'personas'}
+        </p>
+        <p className="text-xs text-ink-soft">
+          {data.new_people} {data.new_people === 1 ? 'nueva' : 'nuevas'}
+          {est != null && est > 0 ? ` · te dejaron aprox. ${plataRedonda(est)}` : ''}
+          {' · '}Ver detalle
+        </p>
+      </div>
+      <span className="text-green-700 dark:text-green-300 text-lg" aria-hidden>›</span>
+    </Link>
   );
 }
 
