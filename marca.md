@@ -7,7 +7,7 @@ La ciudad en una app: promos, planes con amigos, pedidos y los negocios de Catam
 
 ## A quién le hablamos
 1. **Personas de Catamarca** (18-40), que buscan qué hacer, dónde comer y promos. Son el público principal del feed.
-2. **Dueños de negocios locales** (gastronomía, ropa, servicios), que hoy venden por Instagram y WhatsApp. Son el público de los posts "Para negocios".
+2. **Dueños de negocios locales** de cualquier rubro (gastronomía, ropa, servicios, gimnasios…), que hoy venden por Instagram y WhatsApp. Son el público de los posts "Para negocios".
 
 ## Tono
 - **Rioplatense con voseo**: "encontrá", "armá", "pedí". Nada de "tú" ni de español neutro.
@@ -15,13 +15,16 @@ La ciudad en una app: promos, planes con amigos, pedidos y los negocios de Catam
 - Frases cortas. El título de la placa tiene que leerse en 2 segundos, en no más de 8 palabras.
 - Emojis: entre 1 y 3 por caption, nunca en el título de la placa.
 
-## Lo que se puede decir (sale del README de la app)
-- Personas: descubrir promos, armar planes con amigos (el descuento crece con el grupo), seguir negocios, ver sus historias, pedir y pagar desde la app, chatear con el local.
-- Negocios: vidriera (publicaciones, historias, carta), pedidos pagados en vivo, chat con respuestas rápidas, promos condicionadas, check-in por QR, fidelidad y métricas. **30 días de prueba** gratis.
-- Pagos con Mercado Pago (crédito, débito y dinero en cuenta). **Sin efectivo.**
+## Lo que se puede decir
+**Todo sale de `funciones.md`**: es la lista de lo que la app hace de verdad. Lo que no está ahí, no se dice.
+
+Lo más importante de recordar:
+- **En Pintó no se paga por la app.** Reservas y pedidos para retirar se pagan **en el local**. Nunca digas "pagá desde la app" ni hables de Mercado Pago, tarjetas o "sin efectivo".
+- Los negocios tienen **30 días de prueba** gratis y Pintó **no cobra comisión por venta**: les lleva gente al local.
 - Se instala desde el navegador: **no hace falta Play Store ni App Store**.
 
 ## Lo que NUNCA
+- Decir que se paga por la app (pedidos, reservas o promos): se paga en el local.
 - Inventar negocios, promos, precios, descuentos concretos, fechas o testimonios.
 - Prometer funciones que la app no tiene.
 - Hablar mal de Instagram o WhatsApp por nombre: decimos "todo en un solo lugar".

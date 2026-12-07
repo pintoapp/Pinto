@@ -13,11 +13,12 @@ Modo: **publicación automática** (lo decidió el dueño el 2026-12-05). Para f
 ```bash
 npm ci && npx playwright install --with-deps chromium
 ```
-Leé **enteros** `marca.md` y `calendario.md`, y los `post.json` de los últimos 14 días en `posts/`.
+Leé **enteros** `marca.md`, `funciones.md` y `calendario.md`, y los `post.json` de los últimos 14 días en `posts/`.
 
 ## 2. Escribir el post
-Creá `posts/FECHA/post.json` con el formato del README (`fecha`, `tema`, `placa`, `caption`, `hashtags`, `aprobado: true`).
-- Tema: el del día de la semana según `calendario.md`, con un ángulo que no repita los últimos 14 días.
+Creá `posts/FECHA/post.json` con el formato del README (`fecha`, `tema`, `funcion`, `placa`, `caption`, `hashtags`, `aprobado: true`).
+- Tema: el del día de la semana según `calendario.md`. **Cada post muestra una función de `funciones.md`**: elegí, dentro del público del día, la que hace más tiempo que no aparece (mirá el campo `funcion` de los posts anteriores) y poné su `id` en `funcion`.
+- Solo afirmá lo que dice `funciones.md`. En Pintó **no se paga por la app**: se paga en el local.
 - Respetá **todo** `marca.md`, sobre todo "Lo que NUNCA". Un ítem sin marcar en "Pendiente que decidas" sigue sin decidir: por ejemplo, la app sigue siendo "muy pronto".
 - `placa.titulo`: hasta 8 palabras, con a lo sumo una `*palabra*` resaltada. `placa.texto`: hasta 2 líneas, o vacío.
 
