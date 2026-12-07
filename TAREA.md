@@ -33,6 +33,8 @@ sleep 20   # que raw.githubusercontent.com ya sirva la imagen
 python3 publicar.py posts/FECHA --publicar
 git add posts/FECHA/post.json && git commit -m "Publicado FECHA" && git push origin instagram
 ```
+Mensajes de commit: solo la línea indicada, **sin** trailers (`Co-Authored-By`, `Claude-Session` ni ningún otro).
+
 `publicar.py` lee `IG_USER_ID` e `IG_ACCESS_TOKEN` del entorno. **Nunca las imprimas ni las escribas en un archivo.**
 
 ## 5. Si algo falla
