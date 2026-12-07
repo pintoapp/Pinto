@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, MapPin, X, Loader2 } from 'lucide-react';
+import { ArrowLeft, MapPin, X, Loader2, Search } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,6 +10,8 @@ import { MapaUbicacion, type Pin } from '@/components/negocio/MapaUbicacion';
 import { sb } from '@/lib/sb';
 import { useMyBusiness, MY_BUSINESS_KEY } from '@/lib/business';
 import { moderateAll } from '@/lib/moderation';
+import { RUBRO_KINDS, RUBROS, kindDe, rubroDe, type RubroKind } from '@/lib/rubro';
+import type { BusinessCategory } from '@/types/database';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { exito, error as hapticError } from '@/lib/haptics';
 
@@ -33,9 +35,16 @@ export default function NuevoNegocioPage() {
     queryKey: ['business_categories'],
     queryFn: async () => {
       const data = await sb(supabase.from('business_categories').select('*').eq('is_active', true).order('sort_order'));
-      return data ?? [];
+      return (data ?? []) as BusinessCategory[];
     },
   });
+
+  // ~50 rubros (035): agrupados por tipo y con un buscador para no tener
+  // que recorrer la lista entera en el celular.
+  const [buscar, setBuscar] = useState('');
+  const grupos = useMemo(() => agruparCategorias(categories ?? [], buscar), [categories, buscar]);
+  const elegida = categories?.find(c => c.id === form.category_id) ?? null;
+  const rubroElegido = elegida ? rubroDe(elegida) : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +76,10 @@ export default function NuevoNegocioPage() {
       whatsapp: form.whatsapp.trim() || null,
       instagram: form.instagram.trim() || null,
       category_id: form.category_id,
+      // Lo que el rubro suele usar arranca prendido; después se cambia en
+      // Ajustes (las columnas mandan, el rubro solo sugiere).
+      accepts_bookings: rubroElegido?.reserva.ofrecer ?? true,
+      accepts_pickup: rubroElegido?.pedido.ofrecer ?? true,
       city_id: 'c1000000-0000-0000-0000-000000000001',
       zone_id: null,
       latitude: pin?.lat ?? null,
@@ -151,10 +164,39 @@ export default function NuevoNegocioPage() {
 
         <div>
           <label className="block text-sm font-medium text-ink-soft mb-1">Categoría *</label>
+          <div className="relative mb-2">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-faint pointer-events-none" aria-hidden />
+            <input
+              type="search"
+              value={buscar}
+              onChange={e => setBuscar(e.target.value)}
+              className={`${inputClass} pl-9`}
+              placeholder="Buscar rubro: peluquería, ropa, hotel…"
+              aria-label="Buscar rubro"
+            />
+          </div>
           <select value={form.category_id} onChange={e => setForm({ ...form, category_id: e.target.value })} className={inputClass}>
-            <option value="">Seleccioná una categoría</option>
-            {categories?.map((c: any) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
+            <option value="">
+              {buscar.trim() && !grupos.length ? 'No encontramos ese rubro: probá con otra palabra o elegí «Otro»' : 'Seleccioná una categoría'}
+            </option>
+            {/* La elegida se mantiene aunque el buscador la deje afuera. */}
+            {elegida && !grupos.some(([, cs]) => cs.some(c => c.id === elegida.id)) && (
+              <option value={elegida.id}>{elegida.icon} {elegida.name}</option>
+            )}
+            {grupos.map(([kind, cs]) => (
+              <optgroup key={kind} label={RUBROS[kind].grupo}>
+                {cs.map(c => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
+              </optgroup>
+            ))}
           </select>
+          {rubroElegido && (
+            <p className="text-xs text-muted mt-1.5">
+              En tu página vas a tener «{rubroElegido.catalogo}»
+              {rubroElegido.reserva.ofrecer ? <> y el botón «{rubroElegido.reserva.accion}»</> : null}
+              {rubroElegido.pedido.ofrecer ? <>, y te van a poder {rubroElegido.pedido.accion.toLowerCase()}</> : null}
+              . Lo cambiás cuando quieras en Ajustes.
+            </p>
+          )}
         </div>
 
         <div>
@@ -205,4 +247,31 @@ export default function NuevoNegocioPage() {
       </form>
     </div>
   );
+}
+
+/** Sin tildes ni mayúsculas, para buscar "peluqueria" y encontrar "Peluquería". */
+const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+
+/**
+ * Las categorías por tipo (Gastronomía, Tiendas, Servicios, Actividades),
+ * cada grupo en su sort_order, filtradas por el buscador (nombre, slug o
+ * palabras del rubro: "turno" encuentra las peluquerías, "habitación" los
+ * hoteles).
+ */
+function agruparCategorias(cats: BusinessCategory[], buscar: string): [RubroKind, BusinessCategory[]][] {
+  const q = normalizar(buscar);
+  const porKind = new Map<RubroKind, BusinessCategory[]>();
+  for (const c of cats) {
+    if (q) {
+      const r = rubroDe(c);
+      const texto = normalizar([c.name, c.slug, r.grupo, r.catalogo, r.reserva.accion].join(' '));
+      if (!texto.includes(q)) continue;
+    }
+    const k = kindDe(c);
+    if (!porKind.has(k)) porKind.set(k, []);
+    porKind.get(k)!.push(c);
+  }
+  return RUBRO_KINDS
+    .filter(k => porKind.has(k))
+    .map(k => [k, porKind.get(k)!.slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))]);
 }

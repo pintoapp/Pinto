@@ -11,6 +11,7 @@ import { sb } from '@/lib/sb';
 import { formatMoney } from '@/lib/money';
 import { rutaLogin } from '@/lib/volver';
 import { formatoCuando } from '@/lib/pedido';
+import { rubroDe, type CategoriaRubro } from '@/lib/rubro';
 import { tap, error as hapticError } from '@/lib/haptics';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
@@ -22,7 +23,7 @@ import { LogoNegocio, haceCuanto } from '@/components/social/PostCard';
 /**
  * Mis pedidos y reservas.
  *
- * Las reservas de mesa y los pedidos para retirar que el usuario le hizo a
+ * Las reservas (mesa, turno, lugar: según el rubro) y los pedidos para retirar que el usuario le hizo a
  * los negocios (business_requests). No hay pago por la app: se paga en el
  * local. El negocio confirma, avisa cuando está listo o dice que no; la
  * pantalla se entera por realtime (y al volver a la pestaña) sin sondear.
@@ -46,22 +47,23 @@ type Solicitud = {
   notes: string | null;
   reply: string | null;
   created_at: string;
-  business: { name: string; logo_url: string | null } | null;
+  business: { name: string; logo_url: string | null; category: CategoriaRubro | null } | null;
 };
 
 const SELECT = 'id, business_id, kind, status, code, party_size, for_at, items, total, notes, reply, created_at, '
-  + 'business:businesses(name, logo_url)';
+  + 'business:businesses(name, logo_url, category:business_categories(name, icon, kind, slug, catalog_label, booking_label))';
 const ABIERTOS: Estado[] = ['pending', 'accepted', 'ready'];
 const POR_PAGINA = 20;
 
-const CHIP: Record<Estado, { label: (k: Tipo) => string; cls: string }> = {
+/** `fem`: "reserva" (Confirmada) o "turno"/"pedido" (Confirmado). */
+const CHIP: Record<Estado, { label: (fem: boolean) => string; cls: string }> = {
   pending: { label: () => 'Pendiente de confirmar', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300' },
-  accepted: { label: k => (k === 'booking' ? 'Confirmada' : 'Confirmado'), cls: 'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300' },
+  accepted: { label: fem => (fem ? 'Confirmada' : 'Confirmado'), cls: 'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300' },
   ready: { label: () => 'Listo para retirar', cls: 'bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-300' },
   rejected: { label: () => 'No pudo ser', cls: 'bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-300' },
-  completed: { label: k => (k === 'booking' ? 'Completada' : 'Completado'), cls: 'bg-subtle text-muted' },
+  completed: { label: fem => (fem ? 'Completada' : 'Completado'), cls: 'bg-subtle text-muted' },
   no_show: { label: () => 'No fuiste', cls: 'bg-subtle text-muted' },
-  cancelled: { label: k => (k === 'booking' ? 'Cancelada' : 'Cancelado'), cls: 'bg-subtle text-faint' },
+  cancelled: { label: fem => (fem ? 'Cancelada' : 'Cancelado'), cls: 'bg-subtle text-faint' },
 };
 
 function PedidosInner() {
@@ -176,7 +178,7 @@ function PedidosInner() {
             <p className="text-5xl mb-3">🛍️</p>
             <p className="font-medium text-ink-soft">Todavía no pediste ni reservaste nada</p>
             <p className="text-sm text-faint mt-1">
-              Entrá a un negocio y tocá «Reservar», o armá un pedido desde la carta para pasar a retirarlo. Pagás en el local.
+              Entrá a un negocio para reservar o pedir turno, o armá un pedido con lo que ofrece y pasá a retirarlo. Pagás en el local.
             </p>
             <Link href="/explorar" className="mt-5 inline-flex items-center min-h-[44px] px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold">
               Explorar negocios
@@ -247,7 +249,7 @@ function PedidosInner() {
         <BottomSheet
           open={!!aCancelar}
           onClose={() => { if (!cancelando) setACancelar(null); }}
-          title={aCancelar ? (aCancelar.kind === 'booking' ? '¿Cancelar la reserva?' : '¿Cancelar el pedido?') : ''}
+          title={aCancelar ? tituloCancelar(aCancelar) : ''}
           footer={
             <div className="space-y-2">
               {errorCancelar && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{errorCancelar}</p>}
@@ -282,6 +284,7 @@ function Tarjeta({ s, compacta = false, onCancelar }: { s: Solicitud; compacta?:
   const cancelable = s.status === 'pending' || s.status === 'accepted';
   const items = Array.isArray(s.items) ? s.items : [];
   const reserva = s.kind === 'booking';
+  const vocab = rubroDe(s.business?.category ?? null).reserva;
 
   return (
     <article className={`bg-surface border border-line rounded-2xl shadow-sm overflow-hidden animate-fade-in ${compacta ? 'opacity-95' : ''}`}>
@@ -294,20 +297,22 @@ function Tarjeta({ s, compacta = false, onCancelar }: { s: Solicitud; compacta?:
               {reserva ? <CalendarDays size={12} aria-hidden /> : <ShoppingBag size={12} aria-hidden />}
               <span className="truncate">
                 {reserva
-                  ? `Reserva · ${s.party_size === 1 ? '1 persona' : `${s.party_size ?? '?'} personas`}`
+                  ? (vocab.conPersonas
+                    ? `${vocab.nombre} · ${s.party_size === 1 ? '1 persona' : `${s.party_size ?? '?'} personas`}`
+                    : vocab.nombre)
                   : 'Pedido para retirar'}
               </span>
             </p>
           </div>
         </Link>
-        <Chip s={s.status} k={s.kind} />
+        <Chip s={s.status} fem={reserva && vocab.femenino} />
       </div>
 
       <div className="px-4 pb-3 flex items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs text-muted">{reserva ? 'Para' : 'Retiro'}</p>
           <p className="text-sm font-semibold text-ink">{formatoCuando(s.for_at)}</p>
-          <p className="text-[0.7rem] text-faint mt-0.5">{reserva ? 'Reservaste' : 'Pediste'} {haceCuanto(s.created_at)}</p>
+          <p className="text-[0.7rem] text-faint mt-0.5">{reserva && vocab.nombre.startsWith('Reserva') ? 'Reservaste' : 'Pediste'} {haceCuanto(s.created_at)}</p>
         </div>
         <div className="text-right shrink-0">
           <p className="text-xs text-muted">{s.status === 'ready' ? '¡Está listo! Decí' : 'Código'}</p>
@@ -366,11 +371,17 @@ function Tarjeta({ s, compacta = false, onCancelar }: { s: Solicitud; compacta?:
   );
 }
 
-function Chip({ s, k }: { s: Estado; k: Tipo }) {
+function tituloCancelar(s: Solicitud): string {
+  if (s.kind !== 'booking') return '¿Cancelar el pedido?';
+  const v = rubroDe(s.business?.category ?? null).reserva;
+  return `¿Cancelar ${v.femenino ? 'la' : 'el'} ${v.nombre.toLowerCase()}?`;
+}
+
+function Chip({ s, fem }: { s: Estado; fem: boolean }) {
   const c = CHIP[s] ?? CHIP.pending;
   return (
     <span className={`shrink-0 max-w-[8rem] text-center leading-tight text-[0.7rem] font-semibold px-2 py-1 rounded-full ${c.cls}`}>
-      {c.label(k)}
+      {c.label(fem)}
     </span>
   );
 }

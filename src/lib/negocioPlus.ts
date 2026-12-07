@@ -6,7 +6,7 @@ import { supabase } from '@/lib/supabase';
 /**
  * Pintó Plus del lado del negocio (030): el beneficio fijo que el local le
  * da a los clientes Plus, cómo aplicarlo (tarjeta, reserva de promo o
- * pedido/reserva de mesa) y lo que esos clientes le dejaron.
+ * pedido/reserva/turno) y lo que esos clientes le dejaron.
  *
  * Lo comparten Ajustes, Validar reserva, la bandeja de pedidos, Resultados
  * y el panel.

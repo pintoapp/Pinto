@@ -27,7 +27,7 @@ const PASOS = [
   {
     emoji: '🔥',
     titulo: 'Promos de acá',
-    texto: 'Bares, cafés y comercios de Catamarca publican descuentos reales. Sin cupones raros ni letra chica.',
+    texto: 'Bares, tiendas, peluquerías, gimnasios y más lugares de Catamarca publican descuentos reales. Sin cupones raros ni letra chica.',
   },
   {
     emoji: '🤝',

@@ -30,7 +30,7 @@ export default function TerminosPage() {
 
         <Section title="1. Qué es Pintó">
           <P>
-            Pintó es una app para descubrir qué hacer en tu ciudad: promos, planes con amigos, la carta de los
+            Pintó es una app para descubrir qué hacer en tu ciudad: promos, planes con amigos, lo que ofrecen los
             negocios y un chat para hablar con ellos. Se hace en San Fernando del Valle de Catamarca, Argentina.
           </P>
           <P>
@@ -108,7 +108,7 @@ export default function TerminosPage() {
         <Section title="9. Responsabilidad">
           <ul className="list-disc pl-5 space-y-1 text-sm text-muted">
             <li>Hacemos lo posible para que Pintó funcione siempre y bien, pero puede haber cortes, errores o demoras (por ejemplo, de Mercado Pago, de la red o de los proveedores que usamos).</li>
-            <li>La información de cada negocio (horarios, precios, promos, carta) la carga el propio negocio. Los planes y encuentros los organizan las personas: cuidate al juntarte con alguien que no conocés.</li>
+            <li>La información de cada negocio (horarios, precios, promos, catálogo) la carga el propio negocio. Los planes y encuentros los organizan las personas: cuidate al juntarte con alguien que no conocés.</li>
             <li>Pintó no responde por lo que pase en un local ni entre personas fuera de la app, sin perjuicio de los derechos que te da la Ley 24.240 de Defensa del Consumidor.</li>
           </ul>
         </Section>

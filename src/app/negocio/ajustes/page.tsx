@@ -17,12 +17,14 @@ import { parseMoney } from '@/lib/money';
 import type { BusinessPedidosCols } from '@/lib/negocioPedidos';
 import type { BusinessPlusCols } from '@/lib/negocioPlus';
 import type { Business } from '@/types/database';
+import { rubroDe } from '@/lib/rubro';
 import { Banner, BusinessGate, PageHeader, errMsg, prepareImage, uploadBusinessMedia } from '@/components/business/kit';
 import { CamaraCaptura } from '@/components/media/CamaraCaptura';
 
 /**
  * Ajustes del negocio: respuesta automática, logo, el link para compartir y
- * qué recibe por Pintó (pedidos para retirar, reservas de mesa, 028) y el
+ * qué recibe por Pintó (pedidos para retirar, reservas o turnos según el
+ * rubro, 028 y lib/rubro.ts) y el
  * beneficio para clientes Pintó Plus (030).
  *
  * Son las tres cosas que el comercio tenía resueltas en WhatsApp Business
@@ -37,7 +39,7 @@ const MAX_REPLY = 300;
 
 const EJEMPLOS = [
   '¡Hola! Gracias por escribirnos 🙌 Te respondemos en un ratito.',
-  '¡Hola! Atendemos de lunes a sábado de 8 a 20. La carta con precios está en nuestra página de Pintó.',
+  '¡Hola! Atendemos de lunes a sábado de 8 a 20. Los precios y las promos están en nuestra página de Pintó.',
   '¡Gracias por tu mensaje! Ahora estamos con mucha gente, en cuanto podamos te contestamos 😊',
 ];
 
@@ -297,6 +299,13 @@ function PedidosReservasCard({ business }: { business: BusinessWithSettings }) {
   });
   const sinProductos = productsQ.data === 0;
 
+  // El rubro decide las palabras y qué se ofrece; lo habilitado lo dicen
+  // las columnas. Un interruptor encendido se muestra siempre, aunque el
+  // rubro no lo sugiera, para que se pueda apagar.
+  const rubro = rubroDe(business);
+  const verReservas = rubro.reserva.ofrecer || bookings;
+  const verPickup = rubro.pedido.ofrecer || pickup;
+
   // Desde Resultados se llega con #pedidos-reservas; la tarjeta se dibuja
   // después de cargar el negocio, así que el salto del navegador no la encuentra.
   const ref = useRef<HTMLElement>(null);
@@ -346,25 +355,34 @@ function PedidosReservasCard({ business }: { business: BusinessWithSettings }) {
       </p>
 
       <div className="mt-3 divide-y divide-line">
-        <Interruptor
-          Icon={CalendarDays}
-          titulo="Reservas de mesa"
-          texto="Eligen día, hora y para cuántos. Vos confirmás o no."
-          on={bookings}
-          onChange={(v) => { setBookings(v); save.mutate({ accepts_bookings: v }); }}
-        />
-        <Interruptor
-          Icon={ShoppingBag}
-          titulo="Pedidos para retirar"
-          texto="Arman el pedido con tu catálogo y lo pagan al retirar."
-          on={pickup}
-          onChange={(v) => { setPickup(v); save.mutate({ accepts_pickup: v }); }}
-        />
+        {verReservas && (
+          <Interruptor
+            Icon={CalendarDays}
+            titulo={rubro.reserva.ajustesTitulo}
+            texto={rubro.reserva.ajustesTexto}
+            on={bookings}
+            onChange={(v) => { setBookings(v); save.mutate({ accepts_bookings: v }); }}
+          />
+        )}
+        {verPickup && (
+          <Interruptor
+            Icon={ShoppingBag}
+            titulo={rubro.pedido.ajustesTitulo}
+            texto={rubro.pedido.ajustesTexto}
+            on={pickup}
+            onChange={(v) => { setPickup(v); save.mutate({ accepts_pickup: v }); }}
+          />
+        )}
       </div>
+      {!verReservas && (
+        <p className="mt-2 text-xs text-muted">
+          En tu página, el botón «{rubro.mensaje}» abre el chat: ahí te preguntan por stock, talles o horarios.
+        </p>
+      )}
       {pickup && sinProductos && (
         <div className="mt-2">
           <Banner tone="warn">
-            Para recibir pedidos necesitás productos en tu{' '}
+            Para recibir pedidos necesitás cargar algo en tu{' '}
             <Link href="/negocio/catalogo/" className="underline font-semibold">catálogo</Link>.
           </Banner>
         </div>
@@ -435,7 +453,6 @@ function Interruptor({
 
 const PERK_MIN = 3;
 const PERK_MAX = 80;
-const PERK_EJEMPLOS = ['Postre de regalo', '10% extra en tu cuenta', '2x1 en café los martes'];
 
 /**
  * El beneficio fijo para clientes Pintó Plus (030). Texto y valor van
@@ -504,6 +521,7 @@ function BeneficioPlusCard({ business }: { business: BusinessWithSettings }) {
 
   const dirty = perk.trim() !== perkGuardado || valor.trim() !== valorGuardado;
   const tiene = !!perkGuardado;
+  const rubro = rubroDe(business);
 
   return (
     <section ref={ref} id="beneficio-plus" className="rounded-3xl border border-amber-300 dark:border-amber-500/40 bg-surface p-4 shadow-sm scroll-mt-20">
@@ -514,7 +532,7 @@ function BeneficioPlusCard({ business }: { business: BusinessWithSettings }) {
         <div className="flex-1 min-w-0">
           <h2 className="font-display font-bold text-ink">Beneficio Plus</h2>
           <p className="text-xs text-muted">
-            Un beneficio fijo para clientes Pintó Plus: los que más salen. Aparece con una etiqueta dorada en tu perfil, tu carta y tus promos.
+            Un beneficio fijo para clientes Pintó Plus: los que más salen. Aparece con una etiqueta dorada en tu perfil, {rubro.tuCatalogo} y tus promos.
           </p>
         </div>
       </div>
@@ -532,12 +550,12 @@ function BeneficioPlusCard({ business }: { business: BusinessWithSettings }) {
         value={perk}
         onChange={(e) => setPerk(e.target.value.slice(0, PERK_MAX))}
         maxLength={PERK_MAX}
-        placeholder="Por ejemplo, Postre de regalo"
+        placeholder={`Por ejemplo, ${rubro.perkEjemplos[0]}`}
         className="mt-1 w-full px-3.5 py-2.5 rounded-xl border border-line-strong bg-surface text-ink text-[16px] outline-none focus:border-amber-400"
       />
       <p className="text-xs text-faint text-right">{perk.trim().length}/{PERK_MAX}</p>
       <div className="flex flex-wrap gap-1.5">
-        {PERK_EJEMPLOS.map((e) => (
+        {rubro.perkEjemplos.map((e) => (
           <button
             key={e}
             type="button"
@@ -751,7 +769,7 @@ function ShareCard({ business }: { business: BusinessWithSettings }) {
 
   const share = async () => {
     void tap();
-    const text = `Mirá la carta y las promos de ${business.name} en Pintó 👇`;
+    const text = `Mirá ${rubroDe(business).elCatalogo} y las promos de ${business.name} en Pintó 👇`;
     if (typeof navigator.share === 'function') {
       try { await navigator.share({ title: business.name, text, url }); return; }
       catch (e) { if ((e as Error)?.name === 'AbortError') return; }
@@ -792,7 +810,7 @@ function ShareCard({ business }: { business: BusinessWithSettings }) {
 
       <div className="mt-5 rounded-2xl border border-line p-4 text-center">
         <p className="text-sm font-semibold text-ink">QR para el mostrador</p>
-        <p className="text-xs text-muted">El cliente lo escanea y ve tu carta, tus promos y cómo escribirte.</p>
+        <p className="text-xs text-muted">El cliente lo escanea y ve {rubroDe(business).tuCatalogo}, tus promos y cómo escribirte.</p>
         {qr ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={qr} alt={`Código QR de ${business.name}`} className="mx-auto mt-3 w-52 h-52 rounded-xl bg-white p-1" />

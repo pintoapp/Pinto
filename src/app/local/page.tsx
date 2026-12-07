@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, Share2, MessageCircle, MapPin, Clock, ChevronDown, ChevronRight,
-  UtensilsCrossed, Grid3x3, Tag, Flag, EyeOff, Plus, CalendarDays, ShoppingBag,
+  Grid3x3, Tag, Flag, EyeOff, Plus, CalendarDays, ShoppingBag,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
@@ -17,6 +17,7 @@ import { tap, aviso } from '@/lib/haptics';
 import { rutaLogin } from '@/lib/volver';
 import { useRequiereApp } from '@/lib/vistaNavegador';
 import { usePedido, MAX_LINEAS, MAX_QTY } from '@/lib/pedido';
+import { useRubro } from '@/lib/rubro';
 import { PageSpinner } from '@/components/shared/PageSpinner';
 import { QueryState } from '@/components/shared/QueryState';
 import { BottomSheet } from '@/components/social/BottomSheet';
@@ -35,12 +36,14 @@ import { esVideo, videoVencido } from '@/components/media/media';
  * Página pública de un negocio: /local?id=<uuid> (o ?slug=<slug>).
  *
  * Es el "perfil de Instagram" del negocio: arriba quién es y cómo
- * contactarlo, después sus publicaciones, la carta y las promos vigentes.
+ * contactarlo, después sus publicaciones, su catálogo y las promos vigentes.
+ * Las palabras dependen del rubro (lib/rubro.ts): "Carta" y "Reservar mesa"
+ * en un bar, "Servicios" y "Pedir turno" en una peluquería.
  *
  * En Pintó no se cobra: si el negocio lo acepta, se puede pedir una reserva
- * de mesa o armar un pedido para retirar desde la carta, y se paga en el
- * local. Los precios de la carta son de referencia; el total lo arma el
- * servidor (create_business_request).
+ * (mesa, turno, lugar) o armar un pedido para retirar desde el catálogo, y
+ * se paga en el local. Los precios del catálogo son de referencia; el total
+ * lo arma el servidor (create_business_request).
  *
  * Mirar no pide sesión (el link se comparte por WhatsApp y tiene que abrir
  * para cualquiera); seguir, dar like, escribir, reservar y pedir sí, y en
@@ -64,7 +67,7 @@ type Product = {
 
 type Hours = { weekday: number; opens_at: string | null; closes_at: string | null; is_closed: boolean };
 
-type Tab = 'posts' | 'carta' | 'promos';
+type Tab = 'posts' | 'catalogo' | 'promos';
 
 const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const POSTS_POR_PAGINA = 24;
@@ -88,7 +91,7 @@ function LocalInner() {
     queryKey: ['local', idParam ?? `slug:${slugParam}`, user?.id],
     queryFn: async () => {
       let q = supabase.from('businesses')
-        .select('*, category:business_categories(name, icon), zone:zones(name)');
+        .select('*, category:business_categories(name, icon, kind, slug, catalog_label, booking_label), zone:zones(name)');
       q = idParam ? q.eq('id', idParam) : q.eq('slug', slugParam!);
       return (await sb(q.maybeSingle())) as any;
     },
@@ -157,7 +160,7 @@ function LocalInner() {
         media_type: r.media_type ?? null,
         expires_at: r.expires_at ?? null,
         caption: r.caption,
-        // Igual que posts_feed(): un producto que ya no está en la carta o
+        // Igual que posts_feed(): un producto que ya no está en el catálogo o
         // una promo vencida no ofrecen botón (llevarían a algo que no existe).
         product_id: r.product?.is_available ? r.product_id : null,
         product_name: r.product?.is_available ? r.product.name : null,
@@ -183,6 +186,7 @@ function LocalInner() {
   const seguir = () => { if (app.pedir('seguir a este negocio')) return; void follow.toggle(); };
   const aceptaReservas = !!business?.accepts_bookings && !!perfil?.is_public;
   const aceptaPedidos = !!business?.accepts_pickup && !!perfil?.is_public;
+  const rubro = useRubro(business);
 
   // Una visita a la página cuenta para "Lo que Pintó te trajo". Una por
   // negocio y por sesión del navegador: volver atrás o refrescar no suma.
@@ -196,20 +200,20 @@ function LocalInner() {
     void supabase.rpc('log_business_view', { p_business_id: bid }).then(() => undefined, () => undefined);
   }, [bid]);
 
-  // El pedido guardado se alinea con la carta de hoy (precios, stock).
+  // El pedido guardado se alinea con el catálogo de hoy (precios, stock).
   const { sync } = pedido;
   useEffect(() => { if (products) sync(products); }, [products, sync]);
 
   // ── Pestaña ──
   const [tab, setTab] = useState<Tab | null>(null);
   const tabActiva: Tab = tab
-    ?? (productoParam ? 'carta'
+    ?? (productoParam ? 'catalogo'
       : (perfil?.posts ?? 0) > 0 ? 'posts'
-      : (perfil?.products ?? 0) > 0 ? 'carta'
+      : (perfil?.products ?? 0) > 0 ? 'catalogo'
       : 'promos');
 
-  // Llegó desde "Ver en la carta" en una publicación o historia: se lleva al producto
-  // y se lo resalta un momento, para que no haya que buscarlo en la carta.
+  // Llegó desde "Ver en la carta" (o "Ver producto"…) en una publicación o historia: se
+  // lleva al producto y se lo resalta un momento, para que no haya que buscarlo.
   const [resaltado, setResaltado] = useState<string | null>(null);
   const yaLlevado = useRef(false);
   useEffect(() => {
@@ -346,7 +350,7 @@ function LocalInner() {
           <div className="flex-1 grid grid-cols-3 text-center pb-1">
             <Stat n={perfil.posts} label="publicaciones" />
             <Stat n={seguidores} label={seguidores === 1 ? 'seguidor' : 'seguidores'} />
-            <Stat n={perfil.products} label="productos" />
+            <Stat n={perfil.products} label={rubro.itemsPlural} />
           </div>
         </div>
 
@@ -405,7 +409,7 @@ function LocalInner() {
               onClick={abrirReserva}
               className="flex-1 min-h-[44px] rounded-xl text-sm font-semibold bg-accent-500 text-white shadow-md shadow-accent-500/25 flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
             >
-              <CalendarDays size={16} /> Reservar
+              <CalendarDays size={16} /> {rubro.reserva.accion}
             </button>
           )}
           <Link
@@ -413,7 +417,7 @@ function LocalInner() {
             onClick={() => void tap()}
             className="flex-1 min-h-[44px] rounded-xl text-sm font-semibold bg-subtle text-ink border border-line-strong flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
           >
-            <MessageCircle size={16} /> Mensaje
+            <MessageCircle size={16} /> {rubro.mensaje}
           </Link>
         </div>
 
@@ -469,7 +473,7 @@ function LocalInner() {
       >
         {([
           ['posts', 'Publicaciones', Grid3x3],
-          ['carta', 'Carta', UtensilsCrossed],
+          ['catalogo', rubro.catalogo, rubro.Icono],
           ['promos', 'Promos', Tag],
         ] as const).map(([t, label, Icon]) => (
           <button
@@ -522,7 +526,7 @@ function LocalInner() {
                       : <img src={p.media_url} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />}
                     {p.product_id && (
                       <span className="absolute top-1.5 right-1.5 rounded-full bg-black/45 p-1 text-white" aria-hidden>
-                        <UtensilsCrossed size={12} />
+                        <rubro.Icono size={12} />
                       </span>
                     )}
                   </button>
@@ -544,12 +548,12 @@ function LocalInner() {
         </div>
       )}
 
-      {/* ── Carta ── */}
-      {tabActiva === 'carta' && (
+      {/* ── Catálogo (carta, productos, servicios…) ── */}
+      {tabActiva === 'catalogo' && (
         <div role="tabpanel" className="px-4 pt-3 animate-fade-in">
           {(products?.length ?? 0) > 0 && (
             <p className="mb-2 text-xs text-muted">
-              {aceptaPedidos ? 'Pedí para retirar y pagás en el local. Precios de referencia. ' : 'Precios de referencia: se paga en el local. '}
+              {aceptaPedidos ? `${rubro.pedido.ayuda} Precios de referencia. ` : 'Precios de referencia: se paga en el local. '}
               ¿Dudas?{' '}
               <Link href={`/mensajes?id=${bid}`} className="text-brand-500 font-medium">Escribile</Link>.
             </p>
@@ -557,13 +561,13 @@ function LocalInner() {
           {prodLoading ? (
             <div className="space-y-3">{[0, 1, 2].map(i => <div key={i} className="skeleton h-20 rounded-xl" />)}</div>
           ) : !products?.length ? (
-            <Vacio emoji="🍽️" titulo="Todavía no cargó su carta" texto="Mientras tanto, podés escribirle y preguntar qué tiene.">
+            <Vacio emoji={rubro.emoji} titulo={`Todavía no cargó ${rubro.suCatalogo}`} texto="Mientras tanto, podés escribirle y preguntar qué tiene.">
               <Link href={`/mensajes?id=${bid}`} className="mt-4 inline-flex items-center min-h-[44px] px-5 rounded-xl bg-subtle border border-line-strong text-sm font-semibold text-ink">
                 Mandar mensaje
               </Link>
             </Vacio>
           ) : (
-            <Carta
+            <Catalogo
               productos={products}
               resaltado={resaltado}
               aceptaPedidos={aceptaPedidos}
@@ -629,9 +633,10 @@ function LocalInner() {
         </div>
       )}
 
-      {/* ── Hoja: reserva ── */}
+      {/* ── Hoja: reserva (mesa, turno, lugar) ── */}
       {aceptaReservas && (
         <ReservaSheet
+          rubro={rubro}
           open={reservaAbierta}
           onClose={() => setReservaAbierta(false)}
           businessId={business.id}
@@ -643,9 +648,10 @@ function LocalInner() {
       {/* ── Hoja: pedido para retirar ── */}
       {aceptaPedidos && (
         <PedidoSheet
+          rubro={rubro}
           open={pedidoAbierto}
           onClose={() => setPedidoAbierto(false)}
-          onVerCarta={() => { setPedidoAbierto(false); setTab('carta'); }}
+          onVerCatalogo={() => { setPedidoAbierto(false); setTab('catalogo'); }}
           onNecesitaLogin={pedirLogin}
           logueado={!!user}
           businessId={business.id}
@@ -690,10 +696,11 @@ function Stat({ n, label }: { n: number; label: string }) {
 }
 
 /**
- * La carta: nombre, descripción, precio y foto. Si el negocio toma pedidos
- * para retirar, cada producto suma al pedido; si no, es solo vidriera.
+ * El catálogo (carta, productos, servicios…): nombre, descripción, precio y
+ * foto. Si el negocio toma pedidos para retirar, cada ítem suma al pedido;
+ * si no, es solo vidriera.
  */
-function Carta({
+function Catalogo({
   productos, resaltado, aceptaPedidos, qtyOf, onAdd, onSetQty,
 }: {
   productos: Product[];

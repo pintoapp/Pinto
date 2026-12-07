@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Star } from 'lucide-react';
 
 /**
- * El beneficio Plus de un local, en dorado: "⭐ Plus: postre de regalo".
+ * El beneficio Plus de un local, en dorado: "⭐ Plus: 10% extra", "⭐ Plus: clase de prueba gratis".
  *
  * Para quien no es Plus, tocarlo lleva a /plus (es la mejor vidriera del
  * club: un beneficio concreto en el local que está mirando).

@@ -5,18 +5,24 @@ import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { golpe, exito, error as hapticError, tap } from '@/lib/haptics';
 import { aISO, horariosDelDia, proximosDias, type HorarioNegocio } from '@/lib/pedido';
+import { type Rubro } from '@/lib/rubro';
 import { BottomSheet } from '@/components/social/BottomSheet';
 import { ChipsDias, Confirmacion, SelectHora, Stepper } from './piezas';
 
 /**
- * Pedir una reserva de mesa: día, hora, cuántos y una nota. No se paga
- * nada: el negocio confirma o no, y el aviso le llega al usuario.
+ * Pedir una reserva: día, hora, cuántos y una nota. No se paga nada: el
+ * negocio confirma o no, y el aviso le llega al usuario.
+ *
+ * Las palabras vienen del rubro: "Reservar mesa" en un bar, "Pedir turno"
+ * en una peluquería (sin cantidad de personas: se manda 1), "Reservar
+ * lugar" en una actividad, "Reservar habitación" en un hotel.
  *
  * La hoja solo se abre con sesión (la página manda a /login antes).
  */
 export function ReservaSheet({
-  open, onClose, businessId, businessName, horarios,
+  open, onClose, businessId, businessName, horarios, rubro,
 }: {
+  rubro: Rubro;
   open: boolean;
   onClose: () => void;
   businessId: string;
@@ -63,6 +69,8 @@ export function ReservaSheet({
     if (listo) { setNota(''); setPersonas(2); }
   };
 
+  const { conPersonas } = rubro.reserva;
+
   const enviar = async () => {
     const d = dias.find(x => x.clave === dia);
     if (!d || !hora || enviando) return;
@@ -73,14 +81,14 @@ export function ReservaSheet({
       p_business_id: businessId,
       p_kind: 'booking',
       p_for_at: aISO(d.fecha, hora),
-      p_party_size: personas,
+      p_party_size: conPersonas ? personas : 1,
       p_items: [],
       p_notes: nota.trim() || null,
     });
     setEnviando(false);
     if (error) {
       void hapticError();
-      setErrorMsg(error.message || 'No se pudo pedir la reserva. Probá de nuevo.');
+      setErrorMsg(error.message || 'No se pudo enviar el pedido. Probá de nuevo.');
       return;
     }
     void exito();
@@ -92,7 +100,7 @@ export function ReservaSheet({
     <BottomSheet
       open={open}
       onClose={cerrar}
-      title={listo ? 'Reserva pedida' : `Reservar en ${businessName}`}
+      title={listo ? rubro.reserva.listo : rubro.reserva.titulo(businessName)}
       labelledBy="titulo-reserva"
       footer={listo ? undefined : (
         <div>
@@ -102,9 +110,9 @@ export function ReservaSheet({
             disabled={enviando || !hora}
             className="w-full min-h-[52px] rounded-2xl bg-brand-500 text-white font-bold disabled:opacity-60 active:scale-[0.98] transition"
           >
-            {enviando ? 'Enviando…' : 'Pedir reserva'}
+            {enviando ? 'Enviando…' : rubro.reserva.enviar}
           </button>
-          <p className="text-[0.7rem] text-faint text-center mt-2">No se cobra nada. El negocio confirma si tiene lugar.</p>
+          <p className="text-[0.7rem] text-faint text-center mt-2">{rubro.reserva.pie}</p>
         </div>
       )}
     >
@@ -132,20 +140,22 @@ export function ReservaSheet({
             />
           </section>
 
-          <section className="flex items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-ink">¿Cuántos van?</h3>
-              <p className="text-xs text-muted">{personas === 1 ? '1 persona' : `${personas} personas`}</p>
-            </div>
-            <Stepper
-              qty={personas}
-              nombre="persona"
-              min={1}
-              max={30}
-              tacho={false}
-              onChange={q => { void tap(); setPersonas(Math.max(1, Math.min(30, q))); }}
-            />
-          </section>
+          {conPersonas && (
+            <section className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-ink">{rubro.reserva.personasPregunta}</h3>
+                <p className="text-xs text-muted">{personas === 1 ? '1 persona' : `${personas} personas`}</p>
+              </div>
+              <Stepper
+                qty={personas}
+                nombre="persona"
+                min={1}
+                max={30}
+                tacho={false}
+                onChange={q => { void tap(); setPersonas(Math.max(1, Math.min(30, q))); }}
+              />
+            </section>
+          )}
 
           <label className="block">
             <span className="text-sm font-semibold text-ink">Nota para el local <span className="font-normal text-faint">(opcional)</span></span>
@@ -154,7 +164,7 @@ export function ReservaSheet({
               onChange={e => setNota(e.target.value.slice(0, 300))}
               rows={2}
               maxLength={300}
-              placeholder="Es un cumpleaños, venimos con un cochecito…"
+              placeholder={rubro.reserva.notaEjemplo}
               className="mt-1.5 w-full rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-base outline-none focus:border-brand-400 resize-none"
             />
             <span className="block text-right text-[0.7rem] text-faint">{nota.length}/300</span>

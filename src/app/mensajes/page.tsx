@@ -313,7 +313,7 @@ function MensajesUsuarioInner() {
             aria-label="Volver a mis mensajes"
             className="-m-1 min-w-[44px] min-h-[44px] flex items-center justify-center text-faint"
           ><ArrowLeft size={20} /></button>
-          {/* Tocar el negocio lleva a su página: carta, publicaciones, promos. */}
+          {/* Tocar el negocio lleva a su página: lo que ofrece, publicaciones, promos. */}
           <Link href={`/local?id=${selectedBusiness}`} className="flex items-center gap-3 min-w-0 min-h-[44px]">
             <div className="w-8 h-8 rounded-full bg-accent-100 flex items-center justify-center text-sm shrink-0" aria-hidden>🏪</div>
             <h1 className="font-bold text-sm truncate">{nombreNegocio}</h1>

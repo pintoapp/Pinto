@@ -35,7 +35,7 @@ const PREFIJO = 'pinto:pedido:';
 export const MAX_QTY = 50;
 /** Productos distintos por pedido (también lo controla el servidor). */
 export const MAX_LINEAS = 30;
-// Un pedido olvidado tres días ya no refleja la carta: precios y stock
+// Un pedido olvidado tres días ya no refleja el catálogo: precios y stock
 // cambian. Mejor arrancar de cero.
 const VENCE_MS = 3 * 24 * 60 * 60 * 1000;
 
@@ -137,7 +137,7 @@ export function usePedido(businessId: string | null | undefined) {
   const clear = useCallback(() => { if (businessId) escribir(businessId, []); }, [businessId]);
 
   /**
-   * Alinea el pedido con la carta actual: saca lo que ya no está disponible
+   * Alinea el pedido con el catálogo actual: saca lo que ya no está disponible
    * y actualiza nombre y precio, para que el total de referencia no mienta.
    */
   const sync = useCallback((productos: ProductoBase[]) => {

@@ -15,6 +15,7 @@ import { exito, error as hapticError, aviso } from '@/lib/haptics';
 import { NegocioHub } from '@/components/business/NegocioHub';
 import { rangoEsteMes, usePendingRequestsCount, useValueReport } from '@/lib/negocioPedidos';
 import type { BusinessPlusCols } from '@/lib/negocioPlus';
+import { rubroDe } from '@/lib/rubro';
 
 export default function NegocioDashboard() {
   const queryClient = useQueryClient();
@@ -244,7 +245,7 @@ export default function NegocioDashboard() {
       <LoQueTeTrajo businessId={business.id} />
 
       <div className="px-4 pb-4">
-        <NegocioHub businessId={business.id} badges={{ pedidos: pendientes, reservas: stats?.reservations ?? 0 }} />
+        <NegocioHub businessId={business.id} rubro={rubroDe(business)} badges={{ pedidos: pendientes, reservas: stats?.reservations ?? 0 }} />
       </div>
 
       {/*

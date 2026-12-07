@@ -1,13 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, Check, ChefHat, MessageCircle, PackageCheck, ShoppingBag, Star, UserCheck, UserX, Users, X } from 'lucide-react';
+import { CalendarDays, Check, Package, MessageCircle, PackageCheck, ShoppingBag, Star, UserCheck, UserX, Users, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { sbList } from '@/lib/sb';
 import { useMyBusiness } from '@/lib/business';
 import { formatMoney } from '@/lib/money';
+import { RUBROS, rubroDe, type Rubro } from '@/lib/rubro';
 import { aviso, exito, error as hapticError, golpe, tap } from '@/lib/haptics';
 import {
   REQUESTS_KEY, cuandoCorto, primerNombre,
@@ -58,6 +59,9 @@ function plusAplicable(r: BusinessRequest): boolean {
 const SELECT = '*, customer:profiles!user_id(full_name, avatar_url)';
 const ABIERTOS: RequestStatus[] = ['pending', 'accepted', 'ready'];
 const CERRADOS: RequestStatus[] = ['rejected', 'completed', 'no_show', 'cancelled'];
+
+/** El vocabulario del negocio (mesa, turno, lugar) para las piezas de abajo. */
+const RubroCtx = createContext<Rubro>(RUBROS.tienda);
 
 const RESPUESTAS = {
   booking: ['No hay lugar a esa hora', 'Ese día estamos cerrados', '¿Te sirve un rato más tarde?', 'Somos pocos para ese grupo'],
@@ -205,10 +209,12 @@ export default function PedidosNegocioPage() {
 
   const busyId = update.isPending ? update.variables?.req.id : undefined;
   const cols = business as (typeof business & BusinessPedidosCols) | null;
+  const rubro = rubroDe(business);
   // undefined = la columna todavía no llegó (falta 028): no se asusta a nadie.
   const nada = cols?.accepts_bookings === false && cols?.accepts_pickup === false;
 
   return (
+    <RubroCtx.Provider value={rubro}>
     <div className="max-w-lg mx-auto pb-[calc(5rem+env(safe-area-inset-bottom,0px))]">
       <PageHeader
         title="Pedidos y reservas"
@@ -355,11 +361,12 @@ export default function PedidosNegocioPage() {
       >
         <p>
           {noVino ? primerNombre(noVino.customer?.full_name) : 'La persona'}
-          {noVino?.kind === 'pickup' ? ' no pasó a buscar su pedido.' : ' no vino a su reserva.'} Queda en el historial como ausente.
+          {noVino?.kind === 'pickup' ? ' no pasó a buscar su pedido.' : ` no vino a su ${rubro.reserva.nombre.toLowerCase()}.`} Queda en el historial como ausente.
         </p>
         <p className="text-muted">Si vino y te olvidaste de marcarlo, tocá Cancelar y marcalo como {noVino?.kind === 'pickup' ? 'entregado' : '“Vino”'}.</p>
       </ConfirmSheet>
     </div>
+    </RubroCtx.Provider>
   );
 }
 
@@ -415,7 +422,7 @@ function AccionesEnCurso({
     return (
       <div className="space-y-2">
         {r.status === 'accepted' ? (
-          <BotonGrande onClick={() => onAdvance('ready')} disabled={busy} cls="bg-accent-500 shadow-accent-500/30 text-white" Icon={ChefHat}>
+          <BotonGrande onClick={() => onAdvance('ready')} disabled={busy} cls="bg-accent-500 shadow-accent-500/30 text-white" Icon={Package}>
             Marcar listo
           </BotonGrande>
         ) : (
@@ -450,9 +457,10 @@ function AccionesEnCurso({
   );
 }
 
-const ESTADO: Record<RequestStatus, { label: (k: BusinessRequest['kind']) => string; cls: string }> = {
+/** `fem`: la reserva es femenina ("Confirmada"); un turno no ("Confirmado"). */
+const ESTADO: Record<RequestStatus, { label: (k: BusinessRequest['kind'], fem: boolean) => string; cls: string }> = {
   pending: { label: () => 'Nuevo', cls: 'bg-brand-500 text-white' },
-  accepted: { label: (k) => (k === 'booking' ? 'Confirmada' : 'Preparando'), cls: 'bg-accent-50 text-accent-700 dark:bg-accent-500/15 dark:text-accent-200' },
+  accepted: { label: (k, fem) => (k === 'booking' ? (fem ? 'Confirmada' : 'Confirmado') : 'Preparando'), cls: 'bg-accent-50 text-accent-700 dark:bg-accent-500/15 dark:text-accent-200' },
   ready: { label: () => 'Listo para retirar', cls: 'bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300' },
   completed: { label: (k) => (k === 'booking' ? 'Vino' : 'Entregado'), cls: 'bg-green-50 text-green-700 dark:bg-green-500/15 dark:text-green-300' },
   no_show: { label: (k) => (k === 'booking' ? 'No vino' : 'No lo retiró'), cls: 'bg-yellow-50 text-yellow-800 dark:bg-yellow-500/15 dark:text-yellow-200' },
@@ -518,6 +526,8 @@ function RequestCard({
   const estado = ESTADO[r.status];
   const esReserva = r.kind === 'booking';
   const items = r.items ?? [];
+  const rubro = useContext(RubroCtx);
+  const conPersonas = rubro.reserva.conPersonas || (r.party_size ?? 1) > 1;
 
   return (
     <article
@@ -537,21 +547,29 @@ function RequestCard({
             </div>
             <p className="text-xs text-muted flex items-center gap-1">
               {esReserva ? <CalendarDays size={12} /> : <ShoppingBag size={12} />}
-              {esReserva ? 'Reserva de mesa' : 'Pedido para retirar'} · {haceCuanto(r.created_at)}
+              {esReserva ? rubro.reserva.nombre : 'Pedido para retirar'} · {haceCuanto(r.created_at)}
             </p>
           </div>
           <div className="text-right shrink-0">
             <p className="font-mono font-black text-lg tracking-wider text-ink leading-none">{r.code}</p>
-            <span className={`inline-block mt-1 text-[0.65rem] font-bold px-2 py-0.5 rounded-full ${estado.cls}`}>{estado.label(r.kind)}</span>
+            <span className={`inline-block mt-1 text-[0.65rem] font-bold px-2 py-0.5 rounded-full ${estado.cls}`}>{estado.label(r.kind, rubro.reserva.femenino)}</span>
           </div>
         </div>
 
         {esReserva ? (
           <div className="mt-3 flex items-center gap-3 rounded-2xl bg-subtle px-3.5 py-2.5">
-            <span className="flex items-center gap-1.5 font-display font-bold text-ink text-lg">
-              <Users size={18} className="text-brand-500" /> {r.party_size ?? 1}
-            </span>
-            <span className="text-ink-soft text-sm">{(r.party_size ?? 1) === 1 ? 'persona' : 'personas'}</span>
+            {conPersonas ? (
+              <>
+                <span className="flex items-center gap-1.5 font-display font-bold text-ink text-lg">
+                  <Users size={18} className="text-brand-500" /> {r.party_size ?? 1}
+                </span>
+                <span className="text-ink-soft text-sm">{(r.party_size ?? 1) === 1 ? 'persona' : 'personas'}</span>
+              </>
+            ) : (
+              <span className="flex items-center gap-1.5 text-ink-soft text-sm font-semibold">
+                <CalendarDays size={18} className="text-brand-500" /> {rubro.reserva.nombre}
+              </span>
+            )}
             <span className="ml-auto font-display font-bold text-ink">{cuandoCorto(r.for_at)}</span>
           </div>
         ) : (
@@ -612,13 +630,14 @@ function RechazarSheet({
   const [texto, setTexto] = useState('');
   useEffect(() => { if (req) setTexto(''); }, [req]);
   const chips = req ? RESPUESTAS[req.kind] : [];
+  const rubro = useContext(RubroCtx);
   const nombre = primerNombre(req?.customer?.full_name, 'la persona');
 
   return (
     <BottomSheet
       open={!!req}
       onClose={busy ? () => {} : onCancel}
-      title={req?.kind === 'booking' ? 'No podés recibir esta reserva' : 'No podés tomar este pedido'}
+      title={req?.kind === 'booking' ? `No podés tomar ${rubro.reserva.femenino ? 'esta' : 'este'} ${rubro.reserva.nombre.toLowerCase()}` : 'No podés tomar este pedido'}
       footer={
         <div className="flex gap-2">
           <button type="button" onClick={onCancel} disabled={busy}

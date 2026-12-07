@@ -74,6 +74,12 @@ export interface BusinessCategory {
   slug: string;
   icon: string | null;
   is_active: boolean;
+  sort_order?: number;
+  /** 035_rubros: 'gastronomia' | 'tienda' | 'servicio' | 'actividad' (ver lib/rubro.ts). */
+  kind?: string | null;
+  /** 035_rubros: palabras propias del rubro; NULL = las del kind. */
+  catalog_label?: string | null;
+  booking_label?: string | null;
 }
 
 export interface Business {

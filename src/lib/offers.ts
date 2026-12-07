@@ -53,7 +53,7 @@ export const DISCOUNT_TYPES: { value: DiscountType; label: string; needsValue: b
   { value: 'percent',     label: '% de descuento', needsValue: true,  hint: 'Ej: 45 → "45% OFF"' },
   { value: 'fixed',       label: 'Monto fijo',     needsValue: true,  hint: 'Ej: 1500 → "$1.500 OFF"' },
   { value: 'two_for_one', label: '2x1',            needsValue: false, hint: 'Llevan dos, pagan uno' },
-  { value: 'free_item',   label: 'Producto gratis',needsValue: false, hint: 'Ej: postre o café de cortesía' },
+  { value: 'free_item',   label: 'Producto gratis',needsValue: false, hint: 'Ej: un café, un envoltorio o un lavado de cortesía' },
 ];
 
 export const WEEKDAYS = [

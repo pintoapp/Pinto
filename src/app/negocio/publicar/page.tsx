@@ -14,6 +14,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { sbList } from '@/lib/sb';
 import { useMyBusiness } from '@/lib/business';
+import { useRubro } from '@/lib/rubro';
 import { formatMoney } from '@/lib/money';
 import { moderateContent } from '@/lib/moderation';
 import { exito, error as hapticError, tap, aviso } from '@/lib/haptics';
@@ -32,7 +33,8 @@ import {
  * Historia = 24 h en la barra de arriba de la portada.
  *
  * Una publicación puede llevar un botón: si se engancha a un producto o a
- * una promo, el cliente ve "Ver en la carta" / "Ver promo" debajo de la
+ * una promo, el cliente ve "Ver en la carta" (o "Ver servicio"…, según el
+ * rubro) / "Ver promo" debajo de la
  * foto. En Pintó no se vende: el botón lleva gente al local.
  */
 
@@ -50,6 +52,7 @@ function PublicarInner() {
   const params = useSearchParams();
   const queryClient = useQueryClient();
   const { business, isLoading, error, refetch, isFetching } = useMyBusiness();
+  const rubro = useRubro(business);
   const bid = business?.id;
 
   const [kind, setKind] = useState<Kind>('post');
@@ -342,8 +345,8 @@ function PublicarInner() {
                   <span className="font-semibold text-ink">Sacá o elegí una foto o un video</span>
                   <span className="text-xs">
                     {kind === 'post'
-                      ? 'La foto se recorta cuadrada; el video, hasta 30 segundos. El plato del día, el local lleno, la promo.'
-                      : 'Foto vertical o video de hasta 15 segundos. Ideal para lo que pasa hoy: “¡Salieron las medialunas!”'}
+                      ? `La foto se recorta cuadrada; el video, hasta 30 segundos. ${rubro.ejemploPost}`
+                      : `Foto vertical o video de hasta 15 segundos. Ideal para lo que pasa hoy: “${rubro.ejemploHistoria}”`}
                   </span>
                 </span>
               )}
@@ -385,7 +388,7 @@ function PublicarInner() {
               >
                 <option value="">Sin botón</option>
                 {products.length > 0 && (
-                  <optgroup label="Mostrar un producto de la carta">
+                  <optgroup label={`Mostrar algo de ${rubro.elCatalogo}`}>
                     {products.map((p) => <option key={p.id} value={`p:${p.id}`}>{p.name} · {formatMoney(Number(p.price))}</option>)}
                   </optgroup>
                 )}
@@ -395,14 +398,14 @@ function PublicarInner() {
                   </optgroup>
                 )}
               </select>
-              <span className="block text-xs text-faint mt-1">Debajo de la foto aparece “Ver en la carta” o “Ver promo”: tus seguidores ven el precio sin escribirte.</span>
+              <span className="block text-xs text-faint mt-1">Debajo de la foto aparece “{rubro.verItem}” o “Ver promo”: tus seguidores ven el precio sin escribirte.</span>
             </label>
           )}
 
           {productsQ.isSuccess && products.length === 0 && campaigns.length === 0 && (
             <p className="text-xs text-muted">
               💡 Si cargás tu <Link href="/negocio/catalogo/" className="font-semibold text-brand-600 underline">catálogo</Link>,
-              cada publicación puede llevar un botón “Ver en la carta” con el precio.
+              cada publicación puede llevar un botón “{rubro.verItem}” con el precio.
             </p>
           )}
 

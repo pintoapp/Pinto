@@ -161,7 +161,7 @@ function Heroe() {
 
 const BENEFICIOS = [
   { Icon: MapPin, t: 'Promos y planes cerca tuyo', d: 'Lo que pasa hoy en tu ciudad, en un solo lugar.' },
-  { Icon: ShoppingBag, t: 'La carta y las promos de cada lugar', d: 'Precios, fotos y descuentos antes de ir.' },
+  { Icon: ShoppingBag, t: 'Lo que ofrece cada lugar', d: 'Productos, servicios y promos, con precios y fotos antes de ir.' },
   { Icon: MessageCircle, t: 'Hablás con los negocios', d: 'Sin buscar el WhatsApp ni el Instagram de nadie.' },
   { Icon: Bell, t: 'Te avisamos al toque', d: 'Promos nuevas, respuestas y planes, como un mensaje.' },
 ];
@@ -346,7 +346,7 @@ function PantallaInstalada({ yaEstaba = false }: { yaEstaba?: boolean }) {
 // ------------------------------------------------------------
 
 const EJEMPLOS = [
-  { e: '🎟️', t: 'Café Central confirmó tu reserva', d: 'Hoy 21:00 · mesa para 4' },
+  { e: '💈', t: 'Barbería Norte confirmó tu turno', d: 'Hoy 18:30 · te esperan' },
   { e: '🙋', t: 'Martina se sumó a tu plan', d: 'Ya son 4: desbloquearon el 35 % OFF' },
   { e: '🔥', t: 'Bar La Esquina', d: '2x1 en tragos hasta las 21. ¿Pinta?' },
 ];

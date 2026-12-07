@@ -66,7 +66,7 @@ export default function CercaPage() {
       // !inner: sin eso el filtro sobre business.* sólo vacía el embebido y
       // la campaña vuelve igual, con business = null.
       const data = await sb(supabase.from('campaigns')
-        .select('*, business:businesses!inner(id, name, slug, address, latitude, longitude, category:business_categories(icon))')
+        .select('*, business:businesses!inner(id, name, slug, address, latitude, longitude, category:business_categories(name, icon, kind, slug, catalog_label, booking_label))')
         .eq('status', 'active').gte('ends_at', new Date().toISOString())
         .gte('business.latitude', caja.minLat).lte('business.latitude', caja.maxLat)
         .gte('business.longitude', caja.minLng).lte('business.longitude', caja.maxLng)
@@ -85,7 +85,7 @@ export default function CercaPage() {
     queryKey: ['nearby_businesses', location?.lat, location?.lng, maxKm],
     queryFn: async () => {
       if (!location || !caja) return [];
-      const data = await sb(supabase.from('businesses').select('*, category:business_categories(name, icon)')
+      const data = await sb(supabase.from('businesses').select('*, category:business_categories(name, icon, kind, slug, catalog_label, booking_label)')
         .eq('status', 'active')
         .gte('latitude', caja.minLat).lte('latitude', caja.maxLat)
         .gte('longitude', caja.minLng).lte('longitude', caja.maxLng)

@@ -55,7 +55,7 @@ function beneficios(p: PlusProgram | null | undefined) {
     {
       Icon: Star,
       titulo: 'Beneficio Plus en cada local',
-      texto: 'Cada local adherido tiene algo fijo para vos: un postre, un descuento extra, un trago. Mostrás tu tarjeta y listo.',
+      texto: 'Cada lugar adherido tiene algo fijo para vos: un descuento extra, un regalo, una clase de prueba. Mostrás tu tarjeta y listo.',
     },
     {
       Icon: Timer,

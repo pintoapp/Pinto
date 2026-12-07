@@ -8,7 +8,7 @@ import { PageSpinner } from '@/components/shared/PageSpinner';
  * Dirección vieja de la ficha del negocio.
  *
  * La página pública del negocio ahora es /local (perfil, publicaciones,
- * carta y promos). Esta ruta queda para que los links ya compartidos por
+ * catálogo y promos). Esta ruta queda para que los links ya compartidos por
  * WhatsApp sigan llevando a algún lado.
  */
 function Redirigir() {

@@ -147,7 +147,7 @@ export default function AdminDashboard() {
     queryFn: async () => {
       const data = await sb(supabase
         .from('businesses')
-        .select('*, category:business_categories(name, icon), owner:profiles!owner_user_id(full_name, role)')
+        .select('*, category:business_categories(name, icon, kind, slug, catalog_label, booking_label), owner:profiles!owner_user_id(full_name, role)')
         // Los ocultados por denuncias primero: con el alta automática, es lo
         // único de esta pestaña que pide una decisión.
         .order('status', { ascending: true })

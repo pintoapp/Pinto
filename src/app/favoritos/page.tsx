@@ -19,7 +19,7 @@ export default function FavoritosPage() {
       const data = await sb(supabase
         .from('favorites')
         .select(`*, campaign:campaigns(id, title, short_description, type, starts_at, business:businesses(name)),
-                    business:businesses(id, name, slug, address, category:business_categories(icon))`)
+                    business:businesses(id, name, slug, address, category:business_categories(name, icon, kind, slug, catalog_label, booking_label))`)
         .eq('user_id', user.id)
         .order('created_at', { ascending: false }));
       return data ?? [];

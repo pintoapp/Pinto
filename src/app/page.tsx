@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { rubroDe } from '@/lib/rubro';
 import { MapPin, Clock, Users, ChevronRight, Flame, Coffee, Dumbbell, Utensils, Music, Bike, Star, Sparkles } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -184,7 +185,8 @@ export default function HomePage() {
           <Flame size={14} /> Todos
         </button>
         {categories?.map(cat => {
-          const Icon = CATEGORY_ICONS[cat.slug] ?? Star;
+          // Los rubros nuevos (035) no tienen ícono propio: va el de su tipo.
+          const Icon = CATEGORY_ICONS[cat.slug] ?? rubroDe(cat.kind ?? null).Icono;
           return (
             <button
               key={cat.id}

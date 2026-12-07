@@ -9,20 +9,23 @@ import { golpe, exito, error as hapticError, tap } from '@/lib/haptics';
 import {
   aISO, horariosDelDia, proximosDias, MAX_QTY, type HorarioNegocio, type PedidoState,
 } from '@/lib/pedido';
+import { type Rubro } from '@/lib/rubro';
 import { BottomSheet } from '@/components/social/BottomSheet';
 import { ChipsDias, Confirmacion, SelectHora, Stepper } from './piezas';
 
 /**
- * El pedido para retirar: líneas, para cuándo, nota y "Hacer pedido".
- * Se paga en el local al retirar; los precios son de referencia y el total
- * lo arma el servidor con la carta de la base.
+ * El pedido para retirar: líneas, para cuándo, nota y "Hacer pedido"
+ * ("Reservar" en una tienda: lib/rubro.ts). Se paga en el local al retirar;
+ * los precios son de referencia y el total lo arma el servidor con el
+ * catálogo de la base.
  */
 export function PedidoSheet({
-  open, onClose, onVerCarta, onNecesitaLogin, logueado, businessId, businessName, horarios, pedido,
+  open, onClose, onVerCatalogo, onNecesitaLogin, logueado, businessId, businessName, horarios, pedido, rubro,
 }: {
+  rubro: Rubro;
   open: boolean;
   onClose: () => void;
-  onVerCarta: () => void;
+  onVerCatalogo: () => void;
   onNecesitaLogin: () => void;
   logueado: boolean;
   businessId: string;
@@ -112,7 +115,7 @@ export function PedidoSheet({
             disabled={enviando}
             className="w-full min-h-[52px] rounded-2xl bg-brand-500 text-white font-bold disabled:opacity-60 active:scale-[0.98] transition"
           >
-            {enviando ? 'Enviando…' : 'Hacer pedido · pagás al retirar'}
+            {enviando ? 'Enviando…' : rubro.pedido.enviar}
           </button>
           <p className="text-[0.7rem] text-faint text-center mt-2">
             No se cobra nada por la app. {logueado ? '' : 'Te vamos a pedir que entres a tu cuenta.'}
@@ -132,9 +135,9 @@ export function PedidoSheet({
         <div className="text-center py-10 px-6">
           <p className="text-4xl mb-2">🛍️</p>
           <p className="font-medium text-ink-soft">Tu pedido está vacío</p>
-          <p className="text-sm text-faint mt-1">Agregá algo de la carta para empezar.</p>
-          <button onClick={onVerCarta} className="mt-4 min-h-[44px] px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold">
-            Ver la carta
+          <p className="text-sm text-faint mt-1">Agregá algo de {rubro.elCatalogo} para empezar.</p>
+          <button onClick={onVerCatalogo} className="mt-4 min-h-[44px] px-5 rounded-xl bg-brand-500 text-white text-sm font-semibold">
+            Ver {rubro.elCatalogo}
           </button>
         </div>
       ) : (
@@ -198,7 +201,7 @@ export function PedidoSheet({
               onChange={e => setNota(e.target.value.slice(0, 300))}
               rows={2}
               maxLength={300}
-              placeholder="Sin cebolla, con cubiertos…"
+              placeholder={rubro.pedido.notaEjemplo}
               className="mt-1.5 w-full rounded-xl border border-line-strong bg-surface px-3 py-2.5 text-base outline-none focus:border-brand-400 resize-none"
             />
           </label>

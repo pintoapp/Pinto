@@ -7,6 +7,7 @@ import {
   ShoppingBag, Star, Tag, Ticket, UserX,
 } from 'lucide-react';
 import { useMyBusiness } from '@/lib/business';
+import { rubroDe, type Rubro } from '@/lib/rubro';
 import { tap } from '@/lib/haptics';
 import { periodos, plataRedonda, useValueReport, type PeriodoId, type ValueReport } from '@/lib/negocioPedidos';
 import { perkDe, usePlusReport, type BusinessPlusCols, type PlusReport } from '@/lib/negocioPlus';
@@ -89,7 +90,7 @@ export default function ResultadosPage() {
 
               {r.people > 0 && <BloqueValor r={r} mensual={periodo.mensual} />}
 
-              {r.people === 0 && <ComoTraerGente />}
+              {r.people === 0 && <ComoTraerGente rubro={rubroDe(business)} />}
 
               <Desglose r={r} />
 
@@ -100,7 +101,7 @@ export default function ResultadosPage() {
               {r.avg_ticket == null && <InvitarTicket />}
 
               <p className="text-xs text-faint text-center px-6">
-                Cuentan las personas que retiraron un pedido, vinieron a una reserva, canjearon una promo o hicieron
+                Cuentan las personas que retiraron un pedido, vinieron a una reserva o un turno, canjearon una promo o hicieron
                 check-in con Pintó. Cada persona suma una vez por período.
               </p>
             </>
@@ -377,11 +378,15 @@ function ClientesPlus({
 // Vacío
 // ------------------------------------------------------------
 
-function ComoTraerGente() {
+function ComoTraerGente({ rubro }: { rubro: Rubro }) {
+  // Lo que el rubro suele usar: "Reservar mesa" o "Pedir para retirar", "Pedir turno"…
+  const acciones = [rubro.reserva.ofrecer && rubro.reserva.accion, rubro.pedido.ofrecer && rubro.pedido.accion]
+    .filter(Boolean).map(a => `«${a}»`);
+  const activar = `Que te puedan ${acciones.length ? `tocar ${acciones.join(' o ')}` : 'pedir'} desde tu página.`;
   const tips: { href: string; emoji: string; titulo: string; texto: string }[] = [
     { href: '/negocio/campanas/', emoji: '🏷️', titulo: 'Publicá una promo', texto: 'Un 2x1 o un descuento en un horario flojo es lo que más gente trae.' },
-    { href: '/negocio/publicar/', emoji: '📸', titulo: 'Subí una historia', texto: 'Lo que tenés hoy, el plato del día, el lugar lleno. Dura 24 h y aparece arriba de todo.' },
-    { href: '/negocio/ajustes/#pedidos-reservas', emoji: '📅', titulo: 'Activá pedidos y reservas', texto: 'Que te puedan reservar mesa o pedir para retirar desde tu página.' },
+    { href: '/negocio/publicar/', emoji: '📸', titulo: 'Subí una historia', texto: `Lo que pasa hoy, como “${rubro.ejemploHistoria}”. Dura 24 h y aparece arriba de todo.` },
+    { href: '/negocio/ajustes/#pedidos-reservas', emoji: '📅', titulo: 'Activá pedidos y reservas', texto: activar },
   ];
   return (
     <section className="rounded-3xl border border-line bg-surface p-4 shadow-sm">

@@ -3,7 +3,8 @@
 import { useRequiereApp } from '@/lib/vistaNavegador';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Heart, MessageCircle, UtensilsCrossed, Tag } from 'lucide-react';
+import { Heart, MessageCircle, ShoppingBag, Tag } from 'lucide-react';
+import { useRubroDeNegocio } from '@/lib/rubro';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { es } from 'date-fns/locale/es';
 import { formatMoney } from '@/lib/money';
@@ -50,7 +51,8 @@ const CAPTION_CORTA = 110;
  * Tarjeta de publicación de un negocio.
  *
  * Es lo que reemplaza al posteo de Instagram, con la diferencia que importa:
- * debajo de la foto se puede ver el producto en la carta o ir a la promo sin
+ * debajo de la foto se puede ver el producto ("Ver en la carta", "Ver servicio"…
+ * según el rubro) o ir a la promo sin
  * salir de la app. Ese botón es el objetivo de la tarjeta (llevar gente al
  * local); el like es el gancho. En Pintó no se vende: se paga en el local.
  *
@@ -68,6 +70,9 @@ export function PostCard({
   const { liked, count, toggle, like } = useLike(post);
   const requiereApp = useRequiereApp();
   const follow = useFollow(post.business_id, post.following);
+  // posts_feed() no trae la categoría: se pide aparte, en lote y con caché.
+  const rubro = useRubroDeNegocio(post.product_id ? post.business_id : null);
+  const IconoItem = rubro?.Icono ?? ShoppingBag;
   const [expandida, setExpandida] = useState(false);
   const [corazon, setCorazon] = useState(0);
   const ultimoToque = useRef(0);
@@ -203,8 +208,8 @@ export function PostCard({
             onClick={() => { void tap(); onNavigate?.(); }}
             className="mt-3 flex items-center justify-center gap-2 w-full min-h-[48px] rounded-xl bg-brand-500 text-white font-semibold text-sm shadow-md shadow-brand-500/20 active:scale-[0.98] transition"
           >
-            <UtensilsCrossed size={17} />
-            Ver en la carta{post.product_price != null && ` · ${formatMoney(Number(post.product_price))}`}
+            <IconoItem size={17} />
+            {rubro?.verItem ?? 'Ver producto'}{post.product_price != null && ` · ${formatMoney(Number(post.product_price))}`}
             <span className="sr-only">{post.product_name}</span>
           </Link>
         ) : post.campaign_id && post.campaign_title ? (

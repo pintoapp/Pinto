@@ -276,7 +276,7 @@ export function BusinessGate({
       <div className="text-center py-16 px-6">
         <p className="text-5xl mb-3">🏪</p>
         <p className="font-display font-bold text-ink">Todavía no creaste tu negocio</p>
-        <p className="text-sm text-muted mt-1">Con tu negocio en Pintó publicás tu carta y tus promos, y te encuentra gente nueva.</p>
+        <p className="text-sm text-muted mt-1">Con tu negocio en Pintó mostrás lo que ofrecés y tus promos, y te encuentra gente nueva.</p>
         <Link href="/negocio/nuevo" className="mt-5 inline-flex items-center justify-center min-h-[48px] px-6 rounded-xl bg-brand-500 text-white font-bold">
           Crear mi negocio
         </Link>

@@ -39,7 +39,7 @@ export function useMyBusiness({ enabled = true }: { enabled?: boolean } = {}) {
       const rows = await sb(
         supabase
           .from('businesses')
-          .select('*, category:business_categories(name, icon)')
+          .select('*, category:business_categories(name, icon, kind, slug, catalog_label, booking_label)')
           .eq('owner_user_id', user!.id)
           .order('created_at', { ascending: true })
           .limit(1),

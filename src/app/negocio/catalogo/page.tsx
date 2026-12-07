@@ -7,6 +7,7 @@ import { ArrowDown, ArrowUp, Camera, ImageOff, Pencil, Plus, Trash2 } from 'luci
 import { supabase } from '@/lib/supabase';
 import { sbList } from '@/lib/sb';
 import { useMyBusiness } from '@/lib/business';
+import { useRubro, type Rubro } from '@/lib/rubro';
 import { formatMoney, parseMoney } from '@/lib/money';
 import { moderateAll } from '@/lib/moderation';
 import { aviso, error as hapticError, exito, tap } from '@/lib/haptics';
@@ -19,9 +20,10 @@ import {
 
 /**
  * Catálogo: la carta del café, la lista de precios del gimnasio, los
- * productos del local.
+ * productos de la tienda, los servicios de la peluquería. Las palabras y las
+ * sugerencias salen del rubro (lib/rubro.ts).
  *
- * Es lo que reemplaza a "pasame la carta por WhatsApp": lo que se carga acá
+ * Es lo que reemplaza a "pasame los precios por WhatsApp": lo que se carga acá
  * es la vidriera de la página del negocio: precios y fotos para que la gente
  * sepa qué hay antes de ir (en Pintó no se vende; se paga en el local). Por eso
  * "disponible" es un interruptor de un toque — cuando se acaban las
@@ -47,12 +49,12 @@ interface ProductLimits {
 }
 
 const SIN_CATEGORIA = 'Sin categoría';
-const SUGERENCIAS_BASE = ['Cafetería', 'Desayunos', 'Bebidas', 'Comidas', 'Postres', 'Promos'];
 
 export default function CatalogoPage() {
   const queryClient = useQueryClient();
   const { business, isLoading, error, refetch, isFetching } = useMyBusiness();
   const bid = business?.id;
+  const rubro = useRubro(business);
   const key = ['products', 'owner', bid] as const;
 
   const [editing, setEditing] = useState<Product | 'new' | null>(null);
@@ -191,7 +193,7 @@ export default function CatalogoPage() {
     <div className="max-w-lg mx-auto pb-[calc(9rem+env(safe-area-inset-bottom,0px))]">
       <PageHeader
         title="Catálogo"
-        subtitle={max === null ? `${used} productos` : `${used} de ${max} productos`}
+        subtitle={max === null ? `${used} ${rubro.itemsPlural}` : `${used} de ${max} ${rubro.itemsPlural}`}
       />
 
       <BusinessGate
@@ -232,12 +234,12 @@ export default function CatalogoPage() {
           ) : products.length === 0 ? (
             <div className="text-center py-12 px-4 rounded-3xl border border-dashed border-line-strong bg-surface">
               <p className="text-5xl mb-3">🧾</p>
-              <p className="font-display font-bold text-ink">Armá tu carta</p>
+              <p className="font-display font-bold text-ink">Armá {rubro.tuCatalogo}</p>
               <p className="text-sm text-muted mt-1">
                 Cargá lo que ofrecés con precio y foto. Aparece en tu página para que la gente sepa qué
                 tenés y cuánto sale antes de ir.
               </p>
-              <p className="text-xs text-faint mt-3">Tip: agrupalos por categoría (Cafetería, Bebidas, Promos…) para que se encuentren fácil.</p>
+              <p className="text-xs text-faint mt-3">Tip: agrupalos por categoría ({rubro.sugerencias.slice(0, 3).join(', ')}…) para que se encuentren fácil.</p>
             </div>
           ) : (
             groups.map(([cat, items]) => (
@@ -309,7 +311,7 @@ export default function CatalogoPage() {
               }}
               className="w-full min-h-[52px] flex items-center justify-center gap-2 rounded-2xl bg-brand-500 text-white font-bold shadow-lg shadow-brand-500/30 active:scale-[0.98] transition"
             >
-              <Plus size={18} /> Agregar producto
+              <Plus size={18} /> Agregar {rubro.item}
             </button>
           </div>
         </div>
@@ -321,6 +323,7 @@ export default function CatalogoPage() {
           businessId={bid}
           product={editing === 'new' ? null : editing}
           categories={categories}
+          rubro={rubro}
           nextSort={(products.at(-1)?.sort_order ?? 0) + 10}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); invalidate(); }}
@@ -369,6 +372,7 @@ function ProductSheet({
   businessId,
   product,
   categories,
+  rubro,
   nextSort,
   onClose,
   onSaved,
@@ -377,6 +381,7 @@ function ProductSheet({
   businessId: string;
   product: Product | null;
   categories: string[];
+  rubro: Rubro;
   nextSort: number;
   onClose: () => void;
   onSaved: () => void;
@@ -395,7 +400,7 @@ function ProductSheet({
   const [camara, setCamara] = useState(false);
 
   const parsed = parseMoney(price);
-  const suggestions = Array.from(new Set([...categories, ...SUGERENCIAS_BASE]))
+  const suggestions = Array.from(new Set([...categories, ...rubro.sugerencias]))
     .filter((c) => c.toLowerCase() !== category.trim().toLowerCase())
     .slice(0, 8);
 
@@ -455,7 +460,7 @@ function ProductSheet({
     <BottomSheet
       open
       onClose={save.isPending ? () => {} : onClose}
-      title={product ? 'Editar producto' : 'Nuevo producto'}
+      title={product ? `Editar ${rubro.item}` : `${rubro.itemFem ? 'Nueva' : 'Nuevo'} ${rubro.item}`}
       footer={
         <button
           type="button"
@@ -491,7 +496,7 @@ function ProductSheet({
           </button>
           <div className="text-xs text-muted">
             <p className="font-semibold text-ink-soft text-sm">Foto</p>
-            <p>Cuadrada, con buena luz. Un producto con foto se pide mucho más.</p>
+            <p>Cuadrada, con buena luz. Con foto se elige mucho más.</p>
             {shownImage && (
               <button type="button" onClick={() => { setBlob(null); setPreview(null); setImageUrl(null); }} className="min-h-[44px] text-red-500 font-semibold">
                 Quitar foto
@@ -502,12 +507,12 @@ function ProductSheet({
             open={camara}
             onClose={() => setCamara(false)}
             onCapture={(file) => { void pick(file); }}
-            title="Foto del producto"
+            title={`Foto ${rubro.itemFem ? 'de la' : 'del'} ${rubro.item}`}
           />
         </div>
 
         <Field label="Nombre">
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Ej: Café con leche + 2 medialunas" className={INPUT} />
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={rubro.ejemploItem} className={INPUT} />
         </Field>
 
         <Field label="Precio" hint={parsed && parsed > 0 ? `Se muestra como ${formatMoney(parsed)}` : 'Escribilo como siempre: 1.500 o 1500,50'}>
@@ -523,8 +528,8 @@ function ProductSheet({
           </div>
         </Field>
 
-        <Field label="Categoría" hint="Agrupa la carta en tu página.">
-          <input value={category} onChange={(e) => setCategory(e.target.value)} maxLength={40} placeholder="Ej: Cafetería" className={INPUT} />
+        <Field label="Categoría" hint={`Agrupa ${rubro.elCatalogo} en tu página.`}>
+          <input value={category} onChange={(e) => setCategory(e.target.value)} maxLength={40} placeholder={`Ej: ${rubro.sugerencias[0]}`} className={INPUT} />
           {suggestions.length > 0 && (
             <div className="flex gap-2 overflow-x-auto pt-2 -mx-1 px-1">
               {suggestions.map((s) => (
@@ -539,13 +544,13 @@ function ProductSheet({
 
         <Field label="Descripción (opcional)" hint={`${description.length}/500`}>
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={3}
-            placeholder="Qué trae, tamaño, si es sin TACC…" className={`${INPUT} resize-none`} />
+            placeholder="Qué incluye, tamaño, duración…" className={`${INPUT} resize-none`} />
         </Field>
 
         {product && (
           <button type="button" onClick={() => onDelete(product)}
             className="w-full min-h-[44px] flex items-center justify-center gap-2 text-sm font-semibold text-red-500">
-            <Trash2 size={16} /> Borrar producto
+            <Trash2 size={16} /> Borrar {rubro.item}
           </button>
         )}
         {!product && (

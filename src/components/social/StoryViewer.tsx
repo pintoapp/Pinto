@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, UtensilsCrossed, Tag, Send, Pause, Loader2, Volume2, VolumeX } from 'lucide-react';
+import { X, ShoppingBag, Tag, Send, Pause, Loader2, Volume2, VolumeX } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/lib/auth';
 import { tap } from '@/lib/haptics';
+import { useRubroDeNegocio } from '@/lib/rubro';
 import { VerifiedBadge } from './VerifiedBadge';
 import { LogoNegocio, haceCuanto } from './PostCard';
 import { esVideo } from '@/components/media/media';
@@ -98,6 +99,9 @@ export function StoryViewer({
   const story = grupo?.stories[si];
   const cargada = !!story && (cargadaId === story.id || errorId === story.id);
   const esVid = !!story && esVideo(story.media_type, story.media_url);
+  // stories_bar() no trae la categoría: se pide aparte, en lote y con caché.
+  const rubro = useRubroDeNegocio(story?.product_id ? grupo?.business_id : null);
+  const IconoItem = rubro?.Icono ?? ShoppingBag;
 
   const siguiente = useCallback(() => {
     if (!grupo) return;
@@ -385,7 +389,7 @@ export function StoryViewer({
                 onClick={() => ir(`/local?id=${grupo.business_id}&producto=${story.product_id}`)}
                 className="pointer-events-auto min-h-[48px] px-5 rounded-full bg-brand-500 text-white text-sm font-bold flex items-center gap-1.5 active:scale-95 transition"
               >
-                <UtensilsCrossed size={16} /> Ver en la carta
+                <IconoItem size={16} /> {rubro?.verItem ?? 'Ver producto'}
               </button>
             ) : story.campaign_id ? (
               <button

@@ -47,7 +47,7 @@ export default function ExplorarPage() {
     queryFn: async () => {
       let query = supabase
         .from('businesses')
-        .select(`*, category:business_categories(name, slug, icon), zone:zones(name)`)
+        .select(`*, category:business_categories(name, icon, kind, slug, catalog_label, booking_label), zone:zones(name)`)
         .eq('status', 'active')
         .order('is_featured', { ascending: false })
         .order('name');
