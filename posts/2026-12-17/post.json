@@ -1,0 +1,14 @@
+{
+  "fecha": "2026-12-17",
+  "tema": "Reservá o pedí para retirar",
+  "funcion": "pedidos-retirar",
+  "placa": {
+    "estilo": "oscuro",
+    "etiqueta": "Pedidos para retirar",
+    "titulo": "Pedí *antes*, retirá cuando esté listo",
+    "texto": "Te avisan cuando está. Pagás al retirar."
+  },
+  "caption": "¿Llegar al local y encima esperar que armen tu pedido? 😅\n\nEn Pintó, si el negocio lo acepta, le pedís desde la app y te avisa cuando está listo. Pagás al retirar, en el local.\n\nGuardalo para el próximo antojo 🧡 Muy pronto en Catamarca. Link en la bio.",
+  "hashtags": ["#Catamarca", "#Pintó", "#SanFernandoDelValle", "#QuéHacerHoy", "#ComercioLocal", "#PedidosParaRetirar"],
+  "aprobado": true
+}
